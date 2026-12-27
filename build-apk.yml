@@ -1,0 +1,99 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-apk.yml'
+      - '.github/workflows/extract-project.yml'
+      - 'src/**'
+      - 'tests/**'
+      - 'docs/**'
+      - 'public/**'
+      - 'android/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'capacitor.config.ts'
+      - 'vite.config.ts'
+      - 'tsconfig.json'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build installable debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install Android SDK 35 and compatible Build Tools
+        run: |
+          set +o pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'build-tools;34.0.0'
+      - name: Install locked dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Run full unit test suite
+        run: npm test
+      - name: Test safe project extraction
+        run: npm run test:extraction
+      - name: Build web assets and offline cache
+        run: npm run build
+      - name: Run mobile-browser regression checks
+        run: |
+          npm install --no-save --no-package-lock playwright@1.55.0
+          npx playwright install --with-deps chromium
+          npm run preview -- --host 127.0.0.1 --port 4173 > "$RUNNER_TEMP/habit-preview.log" 2>&1 &
+          for attempt in $(seq 1 45); do
+            if curl --fail --silent http://127.0.0.1:4173/ >/dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail --silent http://127.0.0.1:4173/ >/dev/null
+          npm run test:browser:batch4
+          npm run test:browser:batch5
+          npm run test:browser:batch7
+      - name: Sync Capacitor Android project
+        run: npx cap sync android
+      - name: Build Android debug APK
+        run: |
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleDebug --no-daemon
+      - name: Verify APK package and signature
+        run: |
+          APK=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK" > "$RUNNER_TEMP/badging.txt"
+          sed -n '1,8p' "$RUNNER_TEMP/badging.txt"
+          grep -F "name='com.habitisland.app'" "$RUNNER_TEMP/badging.txt"
+          grep -F "versionCode='5' versionName='1.0.0-beta.3'" "$RUNNER_TEMP/badging.txt"
+          if ! "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --min-sdk-version 23 "$APK" > "$RUNNER_TEMP/apksigner.log" 2>&1; then
+            cat "$RUNNER_TEMP/apksigner.log"
+            exit 1
+          fi
+          echo 'APK signature verified (AndroidX metadata warnings are non-fatal).'
+
+      - name: Upload installable APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HabitIsland-Beta-1.0.0-beta.3-APK
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
