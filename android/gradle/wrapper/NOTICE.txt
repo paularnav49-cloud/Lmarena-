@@ -1,0 +1,4 @@
+The Gradle Wrapper and Gradle distribution are provided by the Gradle project
+under the Apache License, Version 2.0. The wrapper JAR is included in this
+repository for reproducible builds. The Apache 2.0 license text is included at
+public/assets/LICENSE-Apache-2.0.txt. See https://gradle.org/license/.

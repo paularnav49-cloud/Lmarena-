@@ -1,0 +1,11 @@
+// Top-level build file. Only public Google/Maven Central dependencies are used.
+buildscript {
+    repositories { google(); mavenCentral() }
+    dependencies { classpath 'com.android.tools.build:gradle:8.7.2' }
+}
+
+apply from: 'variables.gradle'
+
+allprojects { repositories { google(); mavenCentral() } }
+
+task clean(type: Delete) { delete rootProject.buildDir }
