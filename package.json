@@ -1,0 +1,42 @@
+{
+  "name": "habitisland",
+  "version": "1.0.0-beta.3",
+  "private": true,
+  "description": "Grow your habits. Build your world. An offline-first Android habit management app.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc --noEmit && vite build && node scripts/build-pwa.mjs",
+    "preview": "vite preview --host 0.0.0.0",
+    "test": "tsx --test tests/*.test.ts",
+    "check": "npm test && npm run build",
+    "android:sync": "npm run build && cap sync android",
+    "android:build": "npm run android:sync && cd android && ./gradlew assembleDebug",
+    "package": "python3 scripts/package_project.py",
+    "test:browser": "node tests/browser-smoke.cjs",
+    "test:browser:batch4": "node tests/batch4-browser.cjs",
+    "test:browser:batch5": "node tests/batch5-browser.cjs",
+    "test:browser:batch7": "node tests/batch7-browser.cjs",
+    "artwork": "python3 scripts/generate_artwork.py",
+    "artwork:expansion": "python3 scripts/generate_expansion_art.py",
+    "test:extraction": "python3 -m unittest discover -s tests -p '*_test.py' -v"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@capacitor/android": "7.6.11",
+    "@capacitor/core": "7.6.11",
+    "@capacitor/local-notifications": "7.0.7"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "7.6.11",
+    "playwright": "1.63.0",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "vite": "6.4.6"
+  },
+  "overrides": {
+    "tar": "8.1.9"
+  }
+}

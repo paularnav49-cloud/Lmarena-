@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">#F7F5EA</color>
+    <color name="colorPrimaryDark">#F7F5EA</color>
+    <color name="colorAccent">#39865B</color>
+    <color name="habitIslandGreen">#245D42</color>
+</resources>
