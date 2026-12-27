@@ -1,0 +1,53 @@
+name: Generate HabitIsland signing key ONCE
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type GENERATE to create one persistent Android signing identity
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  generate:
+    if: ${{ inputs.confirm == 'GENERATE' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create keystore and export key material privately as an artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          KEYSTORE="$RUNNER_TEMP/habit-island-release.jks"
+          STORE_PASS="$(openssl rand -base64 36 | tr -d '\n')"
+          KEY_PASS="$(openssl rand -base64 36 | tr -d '\n')"
+          ALIAS='habitisland-release'
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE" \
+            -storetype JKS \
+            -storepass "$STORE_PASS" \
+            -keypass "$KEY_PASS" \
+            -alias "$ALIAS" \
+            -keyalg RSA -keysize 3072 -validity 10000 \
+            -dname 'CN=HabitIsland App, OU=Mobile, O=HabitIsland, L=Jamshedpur, ST=Jharkhand, C=IN'
+          mkdir -p "$RUNNER_TEMP/signing-material"
+          base64 -w 0 "$KEYSTORE" > "$RUNNER_TEMP/signing-material/ANDROID_KEYSTORE_BASE64.txt"
+          {
+            printf 'ANDROID_KEYSTORE_PASSWORD=%s\n' "$STORE_PASS"
+            printf 'ANDROID_KEY_ALIAS=%s\n' "$ALIAS"
+            printf 'ANDROID_KEY_PASSWORD=%s\n' "$KEY_PASS"
+          } > "$RUNNER_TEMP/signing-material/REPOSITORY-SECRETS.txt"
+          keytool -list -v -keystore "$KEYSTORE" -storepass "$STORE_PASS" -alias "$ALIAS" > "$RUNNER_TEMP/signing-material/CERTIFICATE-FINGERPRINTS.txt"
+          printf '\nIMPORTANT: download the artifact immediately, store it securely offline, and add the four values as GitHub Actions repository secrets. Do not rerun this workflow to replace a lost key. A different key cannot update apps signed by the original.\n' > "$RUNNER_TEMP/signing-material/READ-ME-FIRST.txt"
+          chmod 600 "$KEYSTORE" "$RUNNER_TEMP/signing-material"/*
+
+      - name: Upload sensitive signing material (download and safeguard immediately)
+        uses: actions/upload-artifact@v4
+        with:
+          name: HabitIsland-ONE-TIME-SIGNING-MATERIAL
+          path: ${{ runner.temp }}/signing-material/
+          if-no-files-found: error
+          retention-days: 1
