@@ -1,31 +1,54 @@
-name: Read SHA fingerprints from Base64 keystore
+name: Read SHA fingerprints from Base64 signing key
 
 on:
   workflow_dispatch:
+    inputs:
+      signing_material_run_id:
+        description: Signing-key generator Actions run ID (use while its 1-day artifact is available)
+        required: false
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   fingerprint:
     runs-on: ubuntu-latest
     steps:
-      - name: Decode repository secret and print certificate fingerprints
+      - name: Download one-time signing artifact when run ID supplied
+        if: ${{ inputs.signing_material_run_id != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: HabitIsland-ONE-TIME-SIGNING-MATERIAL
+          run-id: ${{ inputs.signing_material_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/signing-material
+
+      - name: Decode Base64 keystore and show certificate fingerprints
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SIGNING_RUN_ID: ${{ inputs.signing_material_run_id }}
         shell: bash
         run: |
           set -euo pipefail
-          test -n "$KEYSTORE_BASE64" || { echo 'Missing ANDROID_KEYSTORE_BASE64 secret'; exit 1; }
-          test -n "$STORE_PASSWORD" || { echo 'Missing ANDROID_KEYSTORE_PASSWORD secret'; exit 1; }
-          test -n "$KEY_ALIAS" || { echo 'Missing ANDROID_KEY_ALIAS secret'; exit 1; }
+          if [[ -z "$KEYSTORE_BASE64" && -n "$SIGNING_RUN_ID" ]]; then
+            MATERIAL="$RUNNER_TEMP/signing-material"
+            test -s "$MATERIAL/ANDROID_KEYSTORE_BASE64.txt" || { echo 'Generator artifact missing or expired. Use repository secrets instead.'; exit 1; }
+            KEYSTORE_BASE64="$(cat "$MATERIAL/ANDROID_KEYSTORE_BASE64.txt")"
+            source "$MATERIAL/REPOSITORY-SECRETS.txt"
+            STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_ALIAS="$ANDROID_KEY_ALIAS"
+          fi
+          test -n "$KEYSTORE_BASE64" || { echo 'Set ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, and ANDROID_KEY_ALIAS repository secrets, or enter the still-valid generator run ID.'; exit 1; }
+          test -n "$STORE_PASSWORD" && test -n "$KEY_ALIAS" || { echo 'Keystore password or alias is missing.'; exit 1; }
           KEYSTORE="$RUNNER_TEMP/habit-island-keystore.jks"
           printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE"
           test -s "$KEYSTORE"
           chmod 600 "$KEYSTORE"
-          echo 'Certificate fingerprints for configured alias (SHA-1 is the colon-separated certificate fingerprint):'
+          echo 'Certificate fingerprint details (SHA-1 is the signing-certificate fingerprint):'
           keytool -list -v -keystore "$KEYSTORE" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" \
             | grep -E '^(Alias name:|SHA1:|SHA256:|Signature algorithm name:|Valid from:)'
           rm -f "$KEYSTORE"
