@@ -6,12 +6,14 @@ import { reservedTile, validTile } from './island';
 import { defaultRewards, rewardXPForCompletion, sanitizeRewards } from './rewards';
 import { shopItem } from './shop';
 import { defaultIslandProgress, ISLANDS, islandDefinition } from './islands';
-import { defaultWorld, sanitizeWorld, syncProjections } from '../world/inventory';
-import { itemDefinition } from '../world/definitions';
+import { ACHIEVEMENTS, PETS, missionSet } from './living';
+import { defaultFarm, emptyWork, ENERGY_CAP, EXPEDITIONS, NODES, nodeKey, PLOT_TILES } from './world';
+import { repairItemState } from './inventory';
+import { catalogueItem, isCatalogueItem } from './catalogue';
 
 export const STORAGE_KEY = 'habitisland:data:v1';
 export const HISTORY_KEY = 'habitisland:history:v1';
-export const SCHEMA_VERSION = 5 as const;
+export const SCHEMA_VERSION = 6 as const;
 export { habitIcons } from './habits';
 export { makeId } from './ids';
 
@@ -22,8 +24,7 @@ export function defaultState(): AppState {
     island: { name: 'Evergreen Isle', layout: [] },
     islands: defaultIslandProgress(),
     preferences: { motion: 'gentle', theme: 'system', remindersEnabled: false, reminderTime: '20:00', reminderTimes: {} },
-    habits: [], completions: [], rewards: defaultRewards(), inventory: [], purchases: [],
-    world: defaultWorld()
+    habits: [], completions: [], rewards: defaultRewards(), inventory: [], purchases: [], pets: { owned: [], placements: {} }, world: { upgrades: { starter: 1 }, weather: 'auto', dayNightAuto: true, phase: 'afternoon', work: { ...emptyWork(), farm: defaultFarm() } }, achievements: { claimed: [] }, missions: { date: localDate(), claimed: [] }
   };
 }
 
@@ -63,17 +64,23 @@ function timestamp(value: unknown, fallback = new Date().toISOString()): string 
 }
 
 function safeId(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 160; }
-function safeItem(value: unknown): value is string { return typeof value === 'string' && Boolean(shopItem(value) || itemDefinition(value)); }
+function safeItem(value: unknown): value is string { return typeof value === 'string' && isCatalogueItem(value); }
 
 function sanitizeInventory(value: unknown): InventoryItem[] {
   if (!Array.isArray(value)) return [];
   const ids = new Set<string>(); const unique = new Set<string>(); const result: InventoryItem[] = [];
   for (const raw of value) {
     if (!isRecord(raw) || !safeId(raw.id) || ids.has(raw.id) || !safeItem(raw.itemId)) continue;
-    const item = shopItem(raw.itemId)!;
+    const item = catalogueItem(raw.itemId)!;
     if (item.unique && unique.has(raw.itemId)) continue;
     ids.add(raw.id); if (item.unique) unique.add(raw.itemId);
-    result.push({ id: raw.id, itemId: raw.itemId, purchasedAt: timestamp(raw.purchasedAt) });
+    result.push({
+      id: raw.id, itemId: raw.itemId, purchasedAt: timestamp(raw.purchasedAt),
+      ...(Number.isInteger(raw.level) && Number(raw.level) >= 2 ? { level: Math.min(3, Number(raw.level)) } : {}),
+      ...(typeof raw.originalItemId === 'string' && isCatalogueItem(raw.originalItemId) ? { originalItemId: raw.originalItemId } : {}),
+      ...(typeof raw.transformedAt === 'string' && !Number.isNaN(Date.parse(raw.transformedAt)) ? { transformedAt: raw.transformedAt } : {}),
+      ...(raw.source === 'shop' || raw.source === 'market' || raw.source === 'craft' || raw.source === 'crystal' ? { source: raw.source } : {})
+    });
   }
   return result;
 }
@@ -82,7 +89,7 @@ function sanitizePurchases(value: unknown, inventory: InventoryItem[], ledger: A
   const result: PurchaseTransaction[] = []; const ids = new Set<string>(); const requests = new Set<string>(); const inventoryIds = new Set<string>();
   const rawList = Array.isArray(value) ? value : [];
   for (const raw of rawList) {
-    if (!isRecord(raw) || !safeId(raw.id) || ids.has(raw.id) || !safeItem(raw.itemId) || !safeId(raw.inventoryId) || inventoryIds.has(raw.inventoryId) || typeof raw.price !== 'number' || !Number.isSafeInteger(raw.price) || raw.price <= 0 || raw.price > 1_000_000_000 || !validDate(raw.date)) continue;
+    if (!isRecord(raw) || !safeId(raw.id) || ids.has(raw.id) || !safeItem(raw.itemId) || !shopItem(raw.itemId) || !safeId(raw.inventoryId) || inventoryIds.has(raw.inventoryId) || typeof raw.price !== 'number' || !Number.isSafeInteger(raw.price) || raw.price <= 0 || raw.price > 1_000_000_000 || !validDate(raw.date)) continue;
     const requestId = safeId(raw.requestId) ? raw.requestId : undefined;
     if (requestId && requests.has(requestId)) continue;
     let entry = inventory.find(item => item.id === raw.inventoryId && item.itemId === raw.itemId);
@@ -95,7 +102,7 @@ function sanitizePurchases(value: unknown, inventory: InventoryItem[], ledger: A
   }
   // Reconcile valid purchase ledger entries if the separate purchase mirror was interrupted.
   for (const transaction of ledger) {
-    if (transaction.kind !== 'purchase' || !safeItem(transaction.itemId) || !safeId(transaction.inventoryId) || ids.has(transaction.id) || inventoryIds.has(transaction.inventoryId)) continue;
+    if (transaction.kind !== 'purchase' || !safeId(transaction.itemId) || !shopItem(transaction.itemId) || !safeId(transaction.inventoryId) || ids.has(transaction.id) || inventoryIds.has(transaction.inventoryId)) continue;
     let entry = inventory.find(item => item.id === transaction.inventoryId && item.itemId === transaction.itemId);
     if (!entry) {
       if (shopItem(transaction.itemId)!.unique && inventory.some(item => item.itemId === transaction.itemId)) continue;
@@ -121,8 +128,102 @@ function sanitizeLayout(value: unknown, inventory: InventoryItem[], islandId = '
   return result;
 }
 
+
+/** Batch 12 world work: every timer is clamped so a moved clock can never create free progress. */
+function sanitizeWork(value: unknown, now = new Date()): AppState['world']['work'] {
+  const base = { ...emptyWork(), farm: defaultFarm() };
+  if (!isRecord(value)) return base;
+  const limit = 1_000_000;
+  const count = (input: unknown, max = limit): number => typeof input === 'number' && Number.isSafeInteger(input) && input >= 0 && input <= max ? input : 0;
+  const stamp = (input: unknown): string | undefined => typeof input === 'string' && !Number.isNaN(Date.parse(input)) ? input : undefined;
+  const resources: AppState['world']['work']['resources'] = { ...base.resources };
+  if (isRecord(value.resources)) for (const key of Object.keys(resources) as (keyof typeof resources)[]) {
+    const raw = value.resources[key];
+    // balances are clamped, never trusted: a hostile or corrupted save cannot inflate the economy
+    resources[key] = typeof raw === 'number' && Number.isFinite(raw) ? Math.min(limit, Math.max(0, Math.floor(raw))) : 0;
+  }
+  const plotIds = new Set(PLOT_TILES.map((_tile, index) => `plot-${index + 1}`));
+  const crops = ['wheat', 'carrot', 'pumpkin'];
+  const farm: AppState['world']['work']['farm'] = [];
+  const rawFarm = Array.isArray(value.farm) ? value.farm : [];
+  const seenPlots = new Set<string>();
+  for (const raw of rawFarm) {
+    if (!isRecord(raw) || typeof raw.id !== 'string' || !plotIds.has(raw.id) || seenPlots.has(raw.id)) continue;
+    const tile = PLOT_TILES[Number(raw.id.slice(5)) - 1];
+    if (!tile) continue;
+    seenPlots.add(raw.id);
+    const crop = typeof raw.crop === 'string' && crops.includes(raw.crop) ? raw.crop as 'wheat' | 'carrot' | 'pumpkin' : '';
+    const plantedAt = stamp(raw.plantedAt);
+    const wateredAt = stamp(raw.wateredAt);
+    farm.push({
+      id: raw.id, islandId: 'starter', x: tile.x, y: tile.y, crop: crop && plantedAt ? crop : '',
+      ...(crop && plantedAt ? { plantedAt } : {}),
+      ...(crop && plantedAt && wateredAt ? { wateredAt } : {}),
+      ...(count(raw.boostMinutes, 60 * 24 * 8) ? { boostMinutes: count(raw.boostMinutes, 60 * 24 * 8) } : {}),
+      ...(stamp(raw.harvestedAt) ? { harvestedAt: stamp(raw.harvestedAt) } : {})
+    });
+  }
+  for (const plot of defaultFarm()) if (!seenPlots.has(plot.id)) farm.push(plot);
+  const nodes: Record<string, string> = {};
+  const allowedNodes = new Set(NODES.map(node => nodeKey(node)));
+  if (isRecord(value.nodes)) for (const [key, reset] of Object.entries(value.nodes)) {
+    if (!allowedNodes.has(key)) continue;
+    const at = typeof reset === 'string' ? Date.parse(reset) : NaN;
+    if (Number.isNaN(at)) continue;
+    const node = NODES.find(entry => nodeKey(entry) === key)!;
+    // A rolled-back clock must never leave a node resting longer than its full cooldown.
+    nodes[key] = new Date(Math.min(at, now.getTime() + node.cooldownMinutes * 60_000)).toISOString();
+  }
+  const expeditions: AppState['world']['work']['expeditions'] = [];
+  let active = 0;
+  const rawExpeditions = Array.isArray(value.expeditions) ? value.expeditions : [];
+  for (const raw of rawExpeditions) {
+    if (!isRecord(raw) || typeof raw.id !== 'string' || typeof raw.kind !== 'string') continue;
+    const definition = EXPEDITIONS.find(entry => entry.kind === raw.kind);
+    if (!definition) continue;
+    const claimedAt = stamp(raw.claimedAt);
+    if (!claimedAt && active > 0) continue;
+    if (!claimedAt) active += 1;
+    const progress: Record<string, number> = {};
+    for (const objective of definition.objectives) {
+      const rawValue = isRecord(raw.progress) ? raw.progress[objective.kind] : undefined;
+      progress[objective.kind] = typeof rawValue === 'number' && Number.isFinite(rawValue) ? Math.min(objective.target, Math.max(0, Math.floor(rawValue))) : 0;
+    }
+    expeditions.push({
+      id: raw.id, kind: definition.kind, islandId: definition.islandId,
+      startedAt: stamp(raw.startedAt) ?? now.toISOString(),
+      objectives: definition.objectives.map(objective => ({ kind: objective.kind, target: objective.target })),
+      progress,
+      ...(claimedAt ? { claimedAt } : {})
+    });
+  }
+  const dayMap = (input: unknown): Record<string, string> => {
+    const result: Record<string, string> = {};
+    if (!isRecord(input)) return result;
+    for (const [key, day] of Object.entries(input)) if (typeof key === 'string' && typeof day === 'string' && validDate(day)) result[key.slice(0, 120)] = day;
+    return result;
+  };
+  return {
+    resources,
+    farm,
+    nodes,
+    expeditions,
+    energy: typeof value.energy === 'number' && Number.isFinite(value.energy) ? Math.min(ENERGY_CAP, Math.max(0, Math.floor(value.energy))) : 0,
+    habitBoosts: dayMap(value.habitBoosts),
+    habitEnergy: dayMap(value.habitEnergy),
+    counts: {
+      planted: count(isRecord(value.counts) ? value.counts.planted : 0),
+      harvested: count(isRecord(value.counts) ? value.counts.harvested : 0),
+      gathered: count(isRecord(value.counts) ? value.counts.gathered : 0),
+      crafted: count(isRecord(value.counts) ? value.counts.crafted : 0),
+      traded: count(isRecord(value.counts) ? value.counts.traded : 0),
+      transformed: count(isRecord(value.counts) ? value.counts.transformed : 0)
+    }
+  };
+}
+
 export function sanitizeState(value: unknown, history?: unknown): AppState | null {
-  if (!isRecord(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== SCHEMA_VERSION) || !isRecord(value.profile) || !isRecord(value.island) || !isRecord(value.preferences) || !Array.isArray(value.habits)) return null;
+  if (!isRecord(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== 5 && value.version !== SCHEMA_VERSION) || !isRecord(value.profile) || !isRecord(value.island) || !isRecord(value.preferences) || !Array.isArray(value.habits)) return null;
   const base = defaultState();
   const ids = new Set<string>();
   const habits: Habit[] = [];
@@ -178,17 +279,41 @@ export function sanitizeState(value: unknown, history?: unknown): AppState | nul
   const worlds = { unlockedIds, activeId, layouts, names };
   const layout = layouts[activeId] ?? [];
   const islandName = names[activeId] ?? islandDefinition(activeId)?.name ?? 'Evergreen Isle';
+  const rawPets = isRecord(value.pets) ? value.pets : {};
+  const ownedPets = Array.isArray(rawPets.owned) ? [...new Set(rawPets.owned.filter((id): id is string => typeof id === 'string' && PETS.some(p => p.id === id)))].slice(0, PETS.length) : [];
+  const petPlacements: AppState['pets']['placements'] = {};
+  for (const worldId of unlockedIds) {
+    const rawPlaces = isRecord(rawPets.placements) && Array.isArray(rawPets.placements[worldId]) ? rawPets.placements[worldId] as unknown[] : [];
+    const used = new Set((layouts[worldId] ?? []).map(p => `${p.x},${p.y}`)); const seenPets = new Set<string>(); const clean: AppState['pets']['placements'][string] = [];
+    for (const p of rawPlaces) {
+      if (!isRecord(p) || typeof p.petId !== 'string' || !ownedPets.includes(p.petId) || seenPets.has(p.petId) || !Number.isInteger(p.x) || !Number.isInteger(p.y) || !validTile(Number(p.x),Number(p.y)) || reservedTile(Number(p.x),Number(p.y),worldId)) continue;
+      const key=`${p.x},${p.y}`; if(used.has(key)) continue;
+      used.add(key); seenPets.add(p.petId); clean.push({petId:p.petId,x:Number(p.x),y:Number(p.y)});
+    }
+    petPlacements[worldId]=clean.slice(0,7);
+  }
+  const rawWorld = isRecord(value.world) ? value.world : {};
+  const upgrades: Record<string,number> = {};
+  for (const id of unlockedIds) upgrades[id] = isRecord(rawWorld.upgrades) && Number.isInteger(rawWorld.upgrades[id]) ? Math.max(1,Math.min(5,Number(rawWorld.upgrades[id]))) : 1;
+  const weatherValues = ['auto','sunshine','rain','fog','snowfall','falling-leaves'];
+  const phases = ['morning','afternoon','sunset','night'];
+  const missionDate = localDate();
+  const missionIds: string[] = missionSet(missionDate).map(m=>m.id);
+  const claimedMissions = isRecord(value.missions) && value.missions.date===localDate() && Array.isArray(value.missions.claimed) ? [...new Set(value.missions.claimed.filter((id):id is string=>typeof id==='string'&&missionIds.includes(id)))]:[];
+  const claimedAchievements = isRecord(value.achievements) && Array.isArray(value.achievements.claimed) ? [...new Set(value.achievements.claimed.filter((id):id is string=>typeof id==='string'&&ACHIEVEMENTS.some(a=>a.id===id)))]:[];
   const result: AppState = {
     version: SCHEMA_VERSION,
     profile: { name: text(value.profile.name, '', 32), onboarded: value.profile.onboarded === true, startedAt: timestamp(value.profile.startedAt, base.profile.startedAt), startedDate: validDate(value.profile.startedDate) ? value.profile.startedDate : localDate(new Date(timestamp(value.profile.startedAt, base.profile.startedAt))) },
     island: { name: islandName, layout }, islands: worlds,
     preferences: { motion: value.preferences.motion === 'reduced' ? 'reduced' : 'gentle', theme: ['system', 'light', 'dark'].includes(String(value.preferences.theme)) ? value.preferences.theme as 'system' | 'light' | 'dark' : 'system', remindersEnabled: value.preferences.remindersEnabled === true, reminderTime: typeof value.preferences.reminderTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.preferences.reminderTime) ? value.preferences.reminderTime : '20:00', reminderTimes: isRecord(value.preferences.reminderTimes) ? Object.fromEntries(Object.entries(value.preferences.reminderTimes).filter(([id, time]) => habits.some(h => h.id === id) && typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)).slice(0, 20)) as Record<string, string> : {} },
     habits, completions: [...byPair.values()].sort((a, b) => a.date.localeCompare(b.date) || a.completedAt.localeCompare(b.completedAt)), rewards, inventory, purchases,
-    world: defaultWorld()
+    pets: { owned: ownedPets, placements: petPlacements },
+    world: { upgrades, weather: weatherValues.includes(String(rawWorld.weather)) ? rawWorld.weather as AppState['world']['weather'] : 'auto', dayNightAuto: rawWorld.dayNightAuto !== false, phase: phases.includes(String(rawWorld.phase)) ? rawWorld.phase as AppState['world']['phase'] : 'afternoon', work: sanitizeWork(rawWorld.work) },
+    achievements: { claimed: claimedAchievements }, missions: { date: missionDate, claimed: claimedMissions }
   };
   if (isRecord(value.rewards) && result.rewards.history.length) result.completions = result.completions.map(record => ({ ...record, xp: rewardXPForCompletion(result, record) }));
-  const world = sanitizeWorld(value.world, result);
-  return syncProjections({ ...result, world });
+  // Batch 12 section 7: reconcile ownership and placements once, on every load, without data loss.
+  return repairItemState(result).state;
 }
 
 export function createHabit(title: string, iconChoice: HabitIcon = 'leaf', fields: Partial<Habit> = {}): Habit {

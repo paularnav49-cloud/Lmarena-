@@ -12,7 +12,7 @@ on:
       zip_path:
         description: 'Repository-root ZIP filename (upload it unchanged)'
         required: true
-        default: 'HabitIsland-Batch7.zip'
+        default: 'HabitIsland-Batch8.zip'
         type: string
 
 permissions:

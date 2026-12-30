@@ -48,7 +48,7 @@ export function loadState(storage: StorageLike | undefined = browserStorage()): 
   catch { return { state: defaultState(), persistent: false, recovered: false, migrated: false }; }
   const authoritative = snapshot(atomicRaw);
   if (authoritative) {
-    const migrated = authoritative.sourceVersion > 0 && authoritative.sourceVersion < 5;
+    const migrated = authoritative.sourceVersion > 0 && authoritative.sourceVersion < 6;
     if (migrated) {
       if (raw) { try { const parsed: unknown = JSON.parse(raw); if (isRecord(parsed) && parsed.version === authoritative.sourceVersion) backup(storage, `${STORAGE_KEY}:v${authoritative.sourceVersion}-backup`, raw); } catch { /* the atomic backup below remains authoritative */ } }
       if (atomicRaw) backup(storage, `${ATOMIC_KEY}:v${authoritative.sourceVersion}-backup`, atomicRaw);
@@ -77,7 +77,7 @@ export function loadState(storage: StorageLike | undefined = browserStorage()): 
     return { state: defaultState(), persistent, recovered: true, migrated: false };
   }
   const version = isRecord(primary) ? primary.version : undefined;
-  const migrated = version === 1 || version === 2 || version === 3 || version === 4;
+  const migrated = version === 1 || version === 2 || version === 3 || version === 4 || version === 5;
   if (migrated) {
     if (!backup(storage, `${STORAGE_KEY}:v${version}-backup`, raw)) persistent = false;
     if (historyRaw && (version === 2 || version === 3) && !backup(storage, `${HISTORY_KEY}:v${version}-backup`, historyRaw)) persistent = false;

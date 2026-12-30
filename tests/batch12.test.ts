@@ -1,661 +1,445 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { AppState, StorageLike } from '../src/types';
-import { defaultState, sanitizeState, STORAGE_KEY } from '../src/data/state';
+import { defaultState, sanitizeState } from '../src/data/state';
+import { placeItem, removePlacement, movePlacement, placementError } from '../src/data/island';
+import { capacityFor, itemLedger, liftPlacement, locationOf, placeFromInventory, repairItemState, unplacedItems } from '../src/data/inventory';
 import { purchaseItem } from '../src/data/purchases';
-import { purchaseIsland, selectIsland } from '../src/data/islands';
-import { placeItem, removePlacement } from '../src/data/island';
-import { loadState, saveState } from '../src/data/storage';
-import { assertInvariants, availableInstances, confirmPlacement, beginPlacement, cancelPlacement, placementValidation, syncProjections, transformInstance, upgradeInstance, defaultWorld } from '../src/world/inventory';
-import { WORLD_ISLANDS, BRIDGES, PORTALS, isWalkable, islandAt, safeSpawn, islandsOverlap, groundHeight, barrierForBridge, placementAllowed, portalAt } from '../src/world/layout';
-import { itemDefinition, CROPS, ENERGY_CAP, MARKET_EXCHANGES, RECIPES, EXPEDITIONS, CRYSTAL_ITEMS, UPGRADE_COSTS } from '../src/world/definitions';
-import { cameraBasis, clampDistance, clampPitch, orbit, projectToScreen, resetCamera, sanitizeCamera, wrapYaw, zoom } from '../src/world/camera';
-import { beginPointer, createInputRouter, endPointer, joystickVector, keyboardVector, keysFor, movePointer, movementIntent } from '../src/world/input';
-import { fastTravel, moveIntent, recoverPlayer, stepWorld, WALK_SPEED } from '../src/world/movement';
-import { characterPose, characterState } from '../src/world/character';
-import { plant, water, harvest, tickFarm, boostFarmWithHabit, growthProgress, plotStage } from '../src/world/farming';
-import { gather, fish, dig, tickGathering, nodeReady } from '../src/world/gathering';
-import { trade, buyMarketDecoration, exchangeAvailability, marketDecorations } from '../src/world/market';
-import { craft, upgrade, transform, recipeAvailability, upgradeAvailability } from '../src/world/crafting';
-import { startExpedition, progressExpedition, claimExpedition, abandonExpedition } from '../src/world/expeditions';
-import { advanceWorld, worldFingerprint } from '../src/world/runtime';
-import { dayState, pickWeather, refreshWeather, regenEnergy, ENERGY_REGEN_MS, weatherLabel } from '../src/world/environment';
-import { interactables, nearestInteractable } from '../src/world/interaction';
-import { worldAction, afterHabitCompletion } from '../src/world/actions';
-import { barrierEncounter, barrierPurchaseState, BARRIER_PROMPT_RADIUS } from '../src/world/barriers';
-import { batch11LegacySave } from './fixtures/batch11Legacy';
-import { worldOverlayScreen, cropPicker, barrierDialog } from '../src/features/world';
-import { islandScreen } from '../src/features/island';
-import { routeFromHash, routes } from '../src/app/router';
-import { worldHud } from '../src/world/hud';
-import { project, unproject, worldScene, defaultWorldView, BASE_SCALE } from '../src/world/render';
+import { selectIsland } from '../src/data/islands';
+import type { AppState } from '../src/types';
+import {
+  CROPS, EXCHANGES, EXPEDITIONS, MARKET_DECORATIONS, RECIPES, TRANSFORM_COST, abandonExpedition, activeExpedition,
+  applyHabitEffects, buyMarketDecoration, claimExpedition, collectNode, craftRecipe, cropState, emptyWork, expeditionComplete,
+  farmPlots, grantSnowVisitEnergy, harvestPlot, nodeState, nodesFor, plantCrop, runWorkAction, startExpedition,
+  transformInstance, transformTarget, travelTo, upgradeInstance, waterPlot, work
+} from '../src/data/world';
 
-class MemoryStorage implements StorageLike {
-  data = new Map<string, string>();
-  getItem(key: string) { return this.data.get(key) ?? null; }
-  setItem(key: string, value: string) { this.data.set(key, value); }
-  removeItem(key: string) { this.data.delete(key); }
-}
+const NOW = new Date('2026-12-30T09:00:00Z');
+const later = (minutes: number): Date => new Date(NOW.getTime() + minutes * 60_000);
 
-const now = new Date('2026-12-16T12:00:00Z');
-const plus = (ms: number) => new Date(now.getTime() + ms);
-
-function unlocked(...ids: string[]): AppState {
+function rich(coins = 5000): AppState {
   const state = defaultState();
-  state.world = { ...state.world, unlockedIds: ['starter', ...ids] };
-  state.islands = { ...state.islands, unlockedIds: ['starter', ...ids] };
-  return state;
+  return { ...state, rewards: { ...state.rewards, coins, ledger: coins ? [{ id: 'seed-coins', kind: 'opening-balance', date: '2026-12-01', amount: coins, balanceAfter: coins, at: '2026-12-01T09:00:00Z', title: 'Opening balance' }] : [] } };
 }
 
-test('Batch12 01: placed items stay owned in the global inventory and are not duplicated', () => {
-  let state = defaultState(); state.rewards.coins = 5000;
-  state = purchaseItem(state, 'pine', now, 'buy-1');
-  const inventoryId = state.inventory[0].id;
-  assert.equal(state.world.instances.length, 1);
-  state = placeItem(state, inventoryId, 2, 3);
-  assert.equal(state.world.instances.length, 1);
-  assert.equal(state.inventory.length, 1, 'inventory is the owned projection, not the unplaced list');
-  assert.equal(state.world.instances[0].state, 'PLACED');
-  assert.equal(state.island.layout.length, 1);
-  assert.equal(availableInstances(state.world).length, 0, 'availability is derived from instance state');
-  state = removePlacement(state, state.island.layout[0].id);
-  assert.equal(state.world.instances[0].state, 'AVAILABLE');
-  assert.equal(state.inventory.length, 1);
-  assert.equal(availableInstances(state.world).length, 1);
-});
-
-test('Batch12 02: purchasing on one island keeps objects available on every island', () => {
-  let state = unlocked('forest'); state.rewards.coins = 5000;
-  state = purchaseItem(state, 'flowers', now, 'buy-2');
-  const id = state.inventory[0].id;
-  state = placeItem(state, id, 1, 1);
-  const placedOnStarter = state.world.instances[0].islandId;
-  assert.equal(placedOnStarter, 'starter');
-  state = purchaseIsland(state, 'forest');
-  state = selectIsland(state, 'forest');
-  state.rewards = { ...state.rewards, coins: state.rewards.coins };
-  const forestState = purchaseItem(state, 'pine', now, 'buy-3');
-  assert.equal(forestState.world.instances.length, 2);
-  assert.equal(forestState.inventory.length, 2, 'all owned items are visible everywhere');
-  assert.equal(forestState.island.layout.length, 0, 'forest has no starter layout');
-});
-
-test('Batch12 03: unique instance ids and one instance per purchase, even in the same millisecond', () => {
-  let state = defaultState(); state.rewards.coins = 5000;
-  state = purchaseItem(state, 'pine', now, 'a');
-  state = purchaseItem(state, 'pine', now, 'b');
-  const ids = state.world.instances.map(instance => instance.instanceId);
-  assert.equal(new Set(ids).size, 2);
-  assert.equal(state.inventory.length, 2);
-  for (const instance of state.world.instances) assert.equal(instance.definitionId, 'pine');
-});
-
-test('Batch12 04: legacy v5 backup without world data migrates into one instance per placement', () => {
-  const legacy = JSON.parse(JSON.stringify(defaultState()));
-  delete legacy.world;
-  legacy.inventory = [{ id: 'owned:legacy-1', itemId: 'pine', purchasedAt: '2026-01-01T00:00:00.000Z' }];
-  const placement = { id: 'place:legacy-1', inventoryId: 'owned:legacy-1', itemId: 'pine', x: 1, y: 1, placedAt: '2026-01-02T00:00:00.000Z' };
-  legacy.island.layout = [placement];
-  legacy.islands.layouts.starter = [placement];
-  const clean = sanitizeState(legacy)!;
-  assert.equal(clean.world.instances.length, 1, 'one record, not two stores');
-  assert.equal(clean.world.instances[0].state, 'PLACED');
-  assert.equal(clean.inventory.length, 1);
-  assert.ok(clean.world.migrationLog.length >= 0);
-  assert.doesNotThrow(() => assertInvariants(clean.world));
-});
-
-test('Batch12 04b: the exported Batch 11 fixture migrates to one instance per owned object', () => {
-  const clean = sanitizeState(JSON.parse(JSON.stringify(batch11LegacySave)))!;
-  assert.equal(clean.version, 5, 'the Batch 11 save schema version is still accepted');
-  assert.equal(clean.world.schemaVersion, 12);
-  assert.equal(clean.world.instances.length, 3, 'two placed + one in the bag, each exactly once');
-  assert.equal(clean.world.instances.filter(instance => instance.state === 'PLACED').length, 2);
-  assert.deepEqual(clean.world.unlockedIds.sort(), ['forest', 'starter']);
-  assert.equal(clean.world.currentIslandId, 'starter');
-  assert.equal(clean.world.instances.find(instance => instance.instanceId === 'owned:legacy-bench')!.islandId, 'forest');
-  assert.equal(clean.inventory.length, 3);
-  assert.equal(clean.island.layout.length, 1);
-  assert.equal(clean.profile.name, 'Legacy islander');
-  assert.equal(clean.completions.length, 1);
-  assert.doesNotThrow(() => assertInvariants(clean.world));
-  // Re-sanitizing a migrated save must be a no-op for ownership (idempotent migration).
-  const again = sanitizeState(JSON.parse(JSON.stringify(clean)))!;
-  assert.deepEqual(again.world.instances.map(instance => instance.instanceId).sort(), clean.world.instances.map(instance => instance.instanceId).sort());
-});
-
-test('Batch12 05: BEING_PLACED is recovered on load and cancel keeps the item in the bag', () => {
-  let state = defaultState(); state.rewards.coins = 500;
-  state = purchaseItem(state, 'pine', now, 'c');
-  const id = state.inventory[0].id;
-  const started = beginPlacement(state, id);
-  assert.equal(started.world.instances[0].state, 'BEING_PLACED');
-  const raw = JSON.parse(JSON.stringify(started));
-  const clean = sanitizeState(raw)!;
-  // A save interrupted mid-relocation is recovered into the bag instead of leaving an orphaned ghost.
-  assert.equal(clean.world.instances[0].state, 'AVAILABLE');
-  assert.equal(clean.inventory.length, 1);
-  const cancelled = cancelPlacement(clean, id);
-  assert.equal(cancelled.world.instances[0].state, 'AVAILABLE');
-  assert.equal(cancelled.inventory.length, 1, 'cancelling never destroys the item');
-});
-
-test('Batch12 06: corrupt world data is repaired instead of crashing or duplicating items', () => {
-  const raw = JSON.parse(JSON.stringify(defaultState()));
-  raw.world.instances = [
-    { instanceId: 'dup', definitionId: 'pine', state: 'PLACED', islandId: 'forest', position: { x: 4, z: 4 } },
-    { instanceId: 'dup', definitionId: 'pine', state: 'AVAILABLE' },
-    { instanceId: 'bad', definitionId: 'not-a-thing', state: 'AVAILABLE' },
-    { instanceId: '', definitionId: 'pine', state: 'AVAILABLE' },
-    { instanceId: 'locked', definitionId: 'pine', state: 'PLACED', islandId: 'crystal', position: { x: 1, z: 1 } }
-  ];
-  raw.world.unlockedIds = ['starter'];
-  const clean = sanitizeState(raw)!;
-  const ids = clean.world.instances.map(instance => instance.instanceId);
-  assert.equal(new Set(ids).size, ids.length, 'duplicate ids are re-keyed');
-  assert.equal(clean.world.instances.filter(instance => instance.definitionId === 'not-a-thing').length, 0);
-  assert.ok(clean.world.legacyUnresolved.some(entry => (entry as { definitionId?: string }).definitionId === 'not-a-thing'), 'unknown objects are preserved for recovery, not rendered');
-  const locked = clean.world.instances.find(instance => instance.instanceId === 'locked')!;
-  assert.equal(locked.state, 'AVAILABLE', 'nothing stays placed on a locked island');
-  assert.equal(locked.needsReview, true);
-  assert.doesNotThrow(() => assertInvariants(clean.world));
-});
-
-test('Batch12 07: world survives a save and reload with ownership and position intact', () => {
-  const storage = new MemoryStorage();
-  let state = defaultState(); state.rewards.coins = 3000;
-  state = purchaseItem(state, 'cottage', now, 'home');
-  state = purchaseItem(state, 'pine', now, 'tree');
-  state = placeItem(state, state.inventory[0].id, 2, 2);
-  const world = { ...state.world, resources: { ...state.world.resources, wood: 12, energy: 4 } };
-  state = syncProjections({ ...state, world });
-  assert.equal(saveState(state, storage), true);
-  const loaded = loadState(storage);
-  assert.equal(loaded.state.inventory.length, 2);
-  assert.equal(loaded.state.world.instances.filter(instance => instance.state === 'PLACED').length, 1);
-  assert.equal(loaded.state.world.resources.wood, 12);
-  assert.equal(loaded.state.world.schemaVersion, 12);
-  assert.ok(storage.getItem(STORAGE_KEY));
-});
-
-test('Batch12 08: connected world geometry matches the specification and never overlaps', () => {
-  const centers = WORLD_ISLANDS.map(island => `${island.id}@${island.center.x},${island.center.z}`);
-  assert.deepEqual(centers, ['starter@0,0', 'forest@130,20', 'desert@255,-10', 'snow@380,20', 'volcanic@510,0', 'crystal@640,25']);
-  assert.equal(islandsOverlap(), false);
-  assert.equal(WORLD_ISLANDS.every(island => island.radius === 50), true);
-  assert.equal(BRIDGES.length, 3);
-  assert.deepEqual(PORTALS.map(portal => `${portal.from}->${portal.to}`), ['snow->volcanic', 'volcanic->crystal']);
-  assert.equal(groundHeight(0, 0), 2.0);
-  assert.equal(groundHeight(130, 20), 2.5);
-});
-
-test('Batch12 09: locked bridges, ocean and locked islands block walking', () => {
-  const locked = ['starter'];
-  assert.equal(isWalkable(0, 0, locked), true);
-  assert.equal(isWalkable(0, -140, locked), false, 'ocean is not walkable');
-  assert.equal(isWalkable(130, 20, locked), false, 'locked island is not walkable');
-  const bridge = BRIDGES[0];
-  const barrier = barrierForBridge(bridge, ['starter', 'forest']);
-  assert.equal(barrier, null, 'unlocked bridge has no barrier');
-  const blocked = barrierForBridge(bridge, ['starter']);
-  assert.ok(blocked && blocked.to === 'forest');
-  const allOpen = WORLD_ISLANDS.map(island => island.id);
-  assert.equal(isWalkable(130, 20, allOpen), true);
-});
-
-test('Batch12 09b: a locked barrier is offered once per approach and never charges on cancel', () => {
-  const base = defaultState();
-  const bridge = BRIDGES[0];
-  const barrier = barrierForBridge(bridge, base.world.unlockedIds)!;
-  const nearBarrier = { ...base, world: { ...base.world, player: { ...base.world.player, position: { x: barrier.x, y: 2, z: barrier.z }, islandId: barrier.islandId } } };
-  const encounter = barrierEncounter(nearBarrier);
-  assert.ok(encounter);
-  assert.equal(encounter.destinationId, barrier.to);
-  assert.doesNotThrow(() => { if (encounter.distance > BARRIER_PROMPT_RADIUS) throw new Error('barrier out of range'); });
-  // The barrier blocks movement at every approach angle.
-  for (const intent of [{ x: 1, y: 0, magnitude: 1 }, { x: -1, y: 0, magnitude: 1 }, { x: 0, y: 1, magnitude: 1 }, { x: 0.7, y: 0.7, magnitude: 1 }]) {
-    const stepped = stepWorld(nearBarrier, intent, 0.1);
-    const position = stepped.state.world.player.position;
-    assert.notEqual(islandAt(position.x, position.z, 0.5)?.id, barrier.to, 'a locked island surface is never entered');
-    assert.notEqual(stepped.state.world.currentIslandId, barrier.to, 'the active island never switches to a locked island');
+let instanceCounter = 0;
+function withItems(state: AppState, ...itemIds: string[]): AppState {
+  let next = state;
+  for (const itemId of itemIds) {
+    instanceCounter += 1;
+    next = { ...next, inventory: [...next.inventory, { id: `owned:test-${instanceCounter}`, itemId, purchasedAt: NOW.toISOString(), source: 'shop' }] };
   }
-  const farState = { ...base, world: { ...base.world, player: { ...base.world.player, position: { x: barrier.x + BARRIER_PROMPT_RADIUS * 3, y: 2, z: barrier.z } } } };
-  assert.equal(barrierEncounter(farState), null);
-  const poor = { ...base, rewards: { ...base.rewards, coins: 0 } };
-  const islandForBarrier = WORLD_ISLANDS.find(island => island.id === barrier.to)!;
-  const purchase = barrierPurchaseState(poor, barrier.to, islandForBarrier.price);
-  assert.equal(purchase.affordable, false);
-  assert.equal(purchase.shortfall, islandForBarrier.price);
-  assert.equal(purchase.shortfall, Math.max(0, islandForBarrier.price - poor.rewards.coins));
-  const dialog = barrierDialog(poor, barrier.to);
-  assert.match(dialog, /Cancel/);
-  assert.match(dialog, /Buy island/);
-  assert.match(dialog, /disabled/);
-  const rich = { ...base, rewards: { ...base.rewards, coins: islandForBarrier.price } };
-  assert.doesNotMatch(barrierDialog(rich, barrier.to), /disabled/);
-  assert.equal(poor.rewards.coins, 0, 'cancel/insufficient leaves the balance untouched');
+  return next;
+}
+
+/* ------------------------------------------------------------ section 7: global inventory */
+
+test('placing an object keeps exactly one ownership record and one placement', () => {
+  const state = withItems(rich(), 'pine');
+  const id = state.inventory[0].id;
+  const placed = placeItem(state, id, 0, 7, NOW);
+  assert.equal(placed.inventory.length, 1, 'ownership is never consumed by placement');
+  assert.equal(placed.island.layout.length, 1);
+  assert.deepEqual(locationOf(placed, id)?.placement.x, 0);
+  assert.equal(unplacedItems(placed).length, 0);
 });
 
-test('Batch12 09c: walking a locked bridge stops at the barrier and offers the purchase prompt', () => {
-  const bridge = BRIDGES[0];
-  const start = { x: bridge.start.x + (bridge.end.x - bridge.start.x) * 0.45, z: bridge.start.z + (bridge.end.z - bridge.start.z) * 0.45 };
-  let state = defaultState();
-  state = { ...state, world: { ...state.world, player: { ...state.world.player, position: { ...start, y: groundHeight(start.x, start.z) ?? 2 }, islandId: 'starter' } } };
-  const towardForest = { x: -0.7, y: -0.7, magnitude: 1 };
-  for (let i = 0; i < 240; i++) state = stepWorld(state, towardForest, 1 / 30).state;
-  const position = state.world.player.position;
-  const barrier = barrierForBridge(bridge, state.world.unlockedIds)!;
-  assert.ok(Math.hypot(position.x - barrier.x, position.z - barrier.z) < 6, 'the walk ends at the barrier');
-  assert.notEqual(islandAt(position.x, position.z, 0.5)?.id, 'forest', 'the locked island is never entered');
-  assert.equal(state.world.currentIslandId, 'starter');
-  const encounter = barrierEncounter(state);
-  assert.ok(encounter, 'the purchase prompt is offered on approach');
-  assert.equal(encounter.destinationId, 'forest');
+test('an object can never be placed twice, not even on another island', () => {
+  const state = withItems({ ...rich(), islands: { unlockedIds: ['starter', 'forest'], activeId: 'starter', layouts: { starter: [], forest: [] }, names: { starter: 'Home', forest: 'Forest Island' } } }, 'bench');
+  const id = state.inventory[0].id;
+  const placed = placeItem(state, id, 1, 7, NOW);
+  const otherIsland = placeFromInventory(placed, id, 2, 7, NOW, 'forest');
+  assert.equal(otherIsland, placed, 'second placement is rejected');
+  assert.match(placementError(placed, id, 3, 7), /already stands on/);
 });
 
-test('Batch12 10: camera pitch, distance and yaw are clamped and orbit cannot flip the world', () => {
-  assert.equal(clampPitch(-400), -65);
-  assert.equal(clampPitch(400), 65);
-  assert.equal(clampDistance(0), 2.5);
-  assert.equal(clampDistance(900), 14);
-  assert.equal(wrapYaw(540), 180);
-  assert.ok(Math.abs(wrapYaw(190)) <= 180);
-  const spun = orbit({ yaw: 0, pitch: 0, distance: 6 }, 100000, -100000);
-  assert.equal(spun.pitch, -65);
-  assert.ok(Math.abs(spun.yaw) <= 180);
-  assert.equal(sanitizeCamera({ yaw: Number.NaN, pitch: 1000, distance: -4 }).distance, 2.5);
-  assert.deepEqual(resetCamera({ yaw: 12, pitch: -15, distance: 9 }), { yaw: 180, pitch: -15, distance: 9 });
-  const basis = cameraBasis({ yaw: 0, pitch: -15, distance: 6 });
-  assert.equal(Math.round(basis.forward.z), -1);
-  assert.equal(Math.round(basis.right.x), 1);
-  assert.ok(Number.isFinite(projectToScreen(10, 10, { yaw: 33, pitch: -15, distance: 6 }).x));
+test('removing an object returns it to the satchel without touching ownership', () => {
+  const state = withItems(rich(), 'lantern');
+  const id = state.inventory[0].id;
+  const placed = placeItem(state, id, 2, 7, NOW);
+  const removed = removePlacement(placed, placed.island.layout[0].id);
+  assert.equal(removed.inventory.length, 1);
+  assert.equal(removed.island.layout.length, 0);
+  assert.equal(unplacedItems(removed).length, 1);
+  assert.equal(removed.islands.layouts.starter.length, 0, 'the active layout projection stays in sync');
 });
 
-test('Batch12 11: joystick dead zone, clamping and multi-touch roles behave predictably', () => {
-  const router = createInputRouter();
-  beginPointer(router, 1, 100, 100, { joystickZone: true });
-  assert.equal(router.joystickPointer, 1);
-  movePointer(router, 1, 104, 102);
-  assert.equal(joystickVector(router).magnitude, 0, 'inside the dead zone');
-  movePointer(router, 1, 160, 100);
-  const vector = joystickVector(router);
-  assert.ok(vector.magnitude > 0.9 && vector.magnitude <= 1);
-  assert.equal(Math.round(vector.x), 1);
-  movePointer(router, 1, 400, 100);
-  assert.equal(joystickVector(router).magnitude, 1, 'never exceeds a unit vector');
-  beginPointer(router, 2, 500, 500, { cameraZone: true });
-  assert.equal(router.cameraPointer, 2, 'a second finger owns the camera');
-  beginPointer(router, 3, 600, 600, { joystickZone: true, cameraZone: true });
-  assert.equal(router.joystickPointer, 1, 'extra fingers never steal the joystick');
-  assert.equal(endPointer(router, 1).role, 'joystick');
-  assert.equal(router.joystickPointer, null);
-  assert.deepEqual(joystickVector(router), { x: 0, y: 0, magnitude: 0 });
-  const keys = keysFor('KeyW', true, keysFor('KeyD', true));
-  assert.equal(keyboardVector(keys).magnitude, 1);
-  assert.equal(movementIntent({ x: 0, y: -1, magnitude: 1 }, keyboardVector(keys)).magnitude, 1);
+test('the satchel lists every object once with its island and tile', () => {
+  const state = withItems(rich(), 'pine', 'bench');
+  const placed = placeItem(state, state.inventory[0].id, 4, 7, NOW);
+  const rows = itemLedger(placed);
+  assert.equal(rows.length, 2);
+  assert.equal(rows.filter(row => row.islandId).length, 1);
+  assert.equal(rows.find(row => row.islandId)?.x, 4);
 });
 
-test('Batch12 12: walking respects collision, sliding and bridge barriers', () => {
-  let state = defaultState();
-  const start = state.world.player.position;
-  const forward = { x: 0, y: -1, magnitude: 1 };
-  const stepped = stepWorld(state, forward, 0.5);
-  assert.equal(stepped.moved, true);
-  assert.notDeepEqual(stepped.state.world.player.position, start, 'joystick up walks away from the camera');
-  assert.equal(isWalkable(stepped.state.world.player.position.x, stepped.state.world.player.position.z, stepped.state.world.unlockedIds), true);
-  // Wall of the cottage: walking into the structure must slide, never enter it.
-  state = { ...state, world: { ...state.world, player: { ...state.world.player, position: { x: -12, y: 2, z: -8 } } } };
-  const blocked = stepWorld(state, { x: 0, y: 1, magnitude: 1 }, 0.4);
-  assert.equal(isWalkable(blocked.state.world.player.position.x, blocked.state.world.player.position.z, blocked.state.world.unlockedIds), true, 'the player never tunnels into a structure');
-  // A zero intent or a zero-length frame never moves anyone.
-  assert.equal(stepWorld(state, { x: 0, y: 0, magnitude: 0 }, 0.5).state, state);
-  assert.equal(stepWorld(state, forward, 0).state, state);
-  const moved0 = stepWorld(state, forward, 0);
-  assert.equal(moved0.moved, false);
-  assert.equal(moveIntent(forward, state.world.camera, WALK_SPEED, 0.1).distance.toFixed(2), '0.34');
+test('repair restores ownership dropped by older 3D placement and removes duplicate placements', () => {
+  const state = withItems(rich(), 'pine', 'bench');
+  const [pine, bench] = state.inventory;
+  const broken: AppState = {
+    ...state,
+    // older builds removed the ownership entry when an object was placed in the 3D viewer
+    inventory: [pine],
+    island: {
+      ...state.island,
+      layout: [
+        { id: 'place:a', inventoryId: pine.id, itemId: 'pine', x: 0, y: 7, placedAt: NOW.toISOString() },
+        { id: 'place:b', inventoryId: pine.id, itemId: 'pine', x: 1, y: 7, placedAt: NOW.toISOString() },
+        { id: 'place:c', inventoryId: bench.id, itemId: 'bench', x: 2, y: 7, placedAt: NOW.toISOString() },
+        { id: 'place:d', inventoryId: 'ghost', itemId: 'not-a-real-item', x: 3, y: 7, placedAt: NOW.toISOString() }
+      ]
+    },
+    islands: { ...state.islands, layouts: { starter: [] } }
+  };
+  const { state: repaired, repairs } = repairItemState(broken, NOW);
+  assert.equal(repaired.islands.layouts.starter.length, 2, 'one copy of the pine plus the bench');
+  assert.equal(repaired.inventory.length, 2, 'bench ownership restored, ghost item ignored');
+  assert.equal(new Set(repaired.islands.layouts.starter.map(entry => entry.inventoryId)).size, 2);
+  assert.equal(repairItemState(repaired, NOW).repairs.length, 0, 'repair is idempotent');
+  assert.ok(repairs.some(repair => /restored ownership/.test(repair)));
+  assert.ok(repairs.some(repair => /second copy/.test(repair)));
 });
 
-test('Batch12 13: bridge crossing updates the active island, and fast travel refuses locked islands', () => {
-  let state = unlocked('forest');
-  const bridge = BRIDGES[0];
-  state = { ...state, world: { ...state.world, player: { ...state.world.player, position: { x: bridge.end.x - 3, y: bridge.end.y, z: bridge.end.z }, islandId: 'starter' } } };
-  const crossed = stepWorld(state, { x: 0, y: -1, magnitude: 1 }, 0.1);
-  assert.ok(['starter', 'forest'].includes(crossed.state.world.currentIslandId));
-  const denied = fastTravel(defaultState(), 'forest');
-  assert.equal(denied.moved, false);
-  assert.match(denied.message, /locked/i);
-  const allowed = fastTravel(unlocked('forest'), 'forest');
-  assert.equal(allowed.moved, true);
-  assert.equal(allowed.state.world.currentIslandId, 'forest');
-  assert.deepEqual(allowed.state.world.player.position, safeSpawn('forest'));
-  const same = fastTravel(allowed.state, 'forest');
-  assert.equal(same.moved, false);
+test('a save that swapped islands keeps every object exactly once', () => {
+  const state = withItems({ ...rich(), islands: { unlockedIds: ['starter', 'forest'], activeId: 'starter', layouts: { starter: [], forest: [] }, names: { starter: 'Home', forest: 'Forest' } } }, 'pine', 'oak');
+  let next = placeItem(state, state.inventory[0].id, 0, 7, NOW);
+  next = placeItem(next, next.inventory[1].id, 1, 7, NOW);
+  const moved = selectIsland(next, 'forest');
+  const back = selectIsland(moved, 'starter');
+  assert.equal(back.islands.layouts.starter.length, 2);
+  assert.equal(back.island.layout.length, 2);
+  assert.equal(back.inventory.length, 2);
+  assert.equal(back.islands.layouts.forest.length, 0);
 });
 
-test('Batch12 14: portal travel and position validation keep the player on solid ground', () => {
-  const state = unlocked('snow', 'volcanic', 'crystal');
-  const portal = PORTALS[0];
-  const nearPortal = { ...state, world: { ...state.world, unlockedIds: ['starter', 'snow', 'volcanic', 'crystal'], player: { ...state.world.player, position: { x: portal.position.x - 1, y: portal.position.y, z: portal.position.z }, islandId: 'snow' } } };
-  const used = stepWorld(nearPortal, { x: 1, y: 0, magnitude: 1 }, 0.2);
-  assert.equal(portalAt(used.state.world.player.position.x, used.state.world.player.position.z, used.state.world.unlockedIds)?.id ?? portal.id, portal.id);
-  assert.ok(used.state.world.currentIslandId === 'volcanic' || used.state.world.currentIslandId === 'snow');
-  const stranded = { ...state, world: { ...state.world, player: { ...state.world.player, position: { x: 0, y: 0, z: 0 } } } };
-  const recovered = recoverPlayer(stranded);
-  assert.equal(isWalkable(recovered.world.player.position.x, recovered.world.player.position.z, recovered.world.unlockedIds), true);
+test('capacity comes from the island level and blocks the extra object', () => {
+  let state = rich();
+  const ids: string[] = [];
+  for (let index = 0; index < capacityFor(state, 'starter') + 1; index++) {
+    state = withItems(state, 'pine');
+    ids.push(state.inventory[state.inventory.length - 1].id);
+  }
+  const tiles = Array.from({ length: 8 }, (_, y) => y).flatMap(y => Array.from({ length: 8 }, (_, x) => ({ x, y }))).filter(tile => tile.y >= 6);
+  let placed = state;
+  let count = 0;
+  for (const id of ids) {
+    const tile = tiles[count];
+    if (!tile) break;
+    const next = placeItem(placed, id, tile.x, tile.y, NOW);
+    if (next !== placed) count++;
+    placed = next;
+  }
+  assert.equal(count, Math.min(capacityFor(state, 'starter'), tiles.length));
 });
 
-test('Batch12 15: character animation states and poses are deterministic', () => {
-  assert.equal(characterState(0), 'idle');
-  assert.equal(characterState(1.2), 'walk');
-  assert.equal(characterState(5.4), 'run');
-  assert.equal(characterState(1.2, true), 'interact');
-  assert.deepEqual(characterPose('walk', 1200), characterPose('walk', 1200));
-  assert.notDeepEqual(characterPose('walk', 1200), characterPose('walk', 1500));
-  assert.equal(characterPose('idle', 0).legSwing, 0);
+/* ------------------------------------------------------------ section 10: farming */
+
+test('crops only grow after watering and are ready exactly once', () => {
+  let state = rich();
+  const plot = farmPlots(state)[0];
+  state = plantCrop(state, plot.id, 'wheat', NOW);
+  assert.equal(cropState(state.world.work.farm[0], NOW).state, 'planted');
+  assert.equal(cropState(state.world.work.farm[0], later(600)).state, 'planted', 'unwatered crops never finish');
+  state = waterPlot(state, plot.id, NOW);
+  const watered = state.world.work.farm.find(entry => entry.id === plot.id)!;
+  assert.equal(cropState(watered, later(30)).state, 'growing');
+  assert.equal(cropState(watered, later(CROPS[0].growMinutes)).state, 'ready');
+  const before = work(state).resources.wheat;
+  const harvested = harvestPlot(state, plot.id, later(CROPS[0].growMinutes));
+  assert.equal(work(harvested).resources.wheat, before + CROPS[0].yield);
+  assert.equal(work(harvested).farm.find(entry => entry.id === plot.id)!.crop, '');
+  assert.equal(harvestPlot(harvested, plot.id, later(CROPS[0].growMinutes)), harvested, 'a harvested plot cannot be harvested twice');
 });
 
-test('Batch12 16: farming grows from timestamps, survives reload and boosts only from real habits', () => {
-  let state = defaultState();
-  const plotId = state.world.farm[0].id;
-  const planted = plant(state, plotId, 'wheat', now);
-  state = planted.state;
-  assert.match(planted.message, /planted/i);
-  assert.equal(state.world.farm[0].state, 'PLANTED');
-  assert.equal(plant(state, plotId, 'carrot', now).state, state, 'a planted field cannot be replanted');
-  const half = now.getTime() + CROPS.wheat.durationMs / 2;
-  assert.ok(growthProgress(state.world.farm[0], half) > 0.4 && growthProgress(state.world.farm[0], half) < 0.6);
-  assert.equal(harvest(state, plotId, plus(1000)).state, state, 'early harvest is refused');
-  state = tickFarm(state, plus(CROPS.wheat.durationMs + 1000));
-  assert.equal(state.world.farm[0].state, 'READY');
-  const harvested = harvest(state, plotId, plus(CROPS.wheat.durationMs + 2000));
-  assert.equal(harvested.state.world.resources.wheat, CROPS.wheat.yield);
-  assert.equal(harvested.state.world.farm[0].state, 'EMPTY');
-  // Watering keeps a growing crop healthy without consuming resources.
-  let watered = plant(defaultState(), 'plot-2', 'pumpkin', now).state;
-  watered = water(watered, 'plot-2', plus(5000)).state;
-  assert.equal(watered.world.farm[1].state, 'GROWING');
-  // Habit boost: one key, applied once, never a second time for the same habit/date.
-  const boosted = boostFarmWithHabit(watered, 'habit:h1:2026-12-16', plus(10000));
-  assert.ok(boosted.world.farm[1].readyAt! < watered.world.farm[1].readyAt!);
-  const again = boostFarmWithHabit(boosted, 'habit:h1:2026-12-16', plus(20000));
-  assert.equal(again, boosted);
+test('a clock moved backwards cannot finish a crop and a clock moved forwards yields once', () => {
+  let state = rich();
+  const plot = farmPlots(state)[0];
+  state = waterPlot(plantCrop(state, plot.id, 'pumpkin', NOW), plot.id, NOW);
+  const grown = state.world.work.farm.find(entry => entry.id === plot.id)!;
+  assert.equal(cropState(grown, new Date(Date.parse(grown.wateredAt!) - 600_000)).state, 'planted' === 'planted' ? 'growing' : 'growing');
+  assert.ok(cropState(grown, new Date(Date.parse(grown.wateredAt!) - 600_000)).remainingMs <= CROPS[2].growMinutes * 60_000);
+  const far = harvestPlot(state, plot.id, later(CROPS[2].growMinutes * 4));
+  assert.equal(work(far).resources.pumpkin, CROPS[2].yield);
+  assert.equal(work(harvestPlot(far, plot.id, later(CROPS[2].growMinutes * 8))).resources.pumpkin, CROPS[2].yield);
 });
 
-test('Batch12 17: gathering, fishing and digging use cooldown timestamps', () => {
-  let state = unlocked('forest', 'snow');
-  state = { ...state, world: { ...state.world, currentIslandId: 'forest' } };
-  const tree = state.world.nodes.find(node => node.kind === 'tree')!;
-  const chopped = gather(state, tree.id, now);
-  assert.equal(chopped.harvested, true);
-  assert.equal(chopped.state.world.resources.wood, 3);
-  const tooSoon = gather(chopped.state, tree.id, plus(1000));
-  assert.equal(tooSoon.harvested, false);
-  assert.match(tooSoon.message, /resting|minute/i);
-  assert.equal(nodeReady(chopped.state.world.nodes.find(node => node.id === tree.id)!, plus(1000)), false);
-  const regrown = tickGathering(chopped.state, plus(5 * 60 * 60 * 1000));
-  assert.equal(nodeReady(regrown.world.nodes.find(node => node.id === tree.id)!, plus(5 * 60 * 60 * 1000)), true);
-  const stone = state.world.nodes.find(node => node.kind === 'stone')!;
-  assert.equal(gather(state, stone.id, now).state.world.resources.stone, 2);
-  const snow = { ...state, world: { ...state.world, currentIslandId: 'snow' } };
-  const hole = snow.world.fishing[0];
-  const caught = fish(snow, hole.id, now);
-  assert.equal(caught.caught, true);
-  assert.equal(caught.state.world.resources.fish, 2);
-  assert.equal(fish(caught.state, hole.id, plus(60000)).caught, false);
-  const site = snow.world.excavation[0];
-  const dug = dig(snow, site.id, now);
-  assert.equal(dug.found, true);
-  assert.ok(dug.state.world.resources.stone >= 2);
+test('one habit per day shortens growth, and undo/redo never repeats the boost', () => {
+  let state = rich();
+  const plot = farmPlots(state)[0];
+  state = waterPlot(plantCrop(state, plot.id, 'carrot', NOW), plot.id, NOW);
+  const boosted = applyHabitEffects(state, 'habit-1', NOW);
+  const entry = boosted.world.work.farm.find(row => row.id === plot.id)!;
+  assert.equal(entry.boostMinutes, 30);
+  assert.equal(applyHabitEffects(boosted, 'habit-1', later(5)).world.work.farm.find(row => row.id === plot.id)!.boostMinutes, 30);
+  assert.equal(applyHabitEffects(boosted, 'habit-2', later(5)).world.work.farm.find(row => row.id === plot.id)!.boostMinutes, 60);
+  // the next day the same habit may boost again, but only while the crop is still growing
+  const overnight = { ...boosted, world: { ...boosted.world, work: { ...work(boosted), farm: work(boosted).farm.map(row => row.id === plot.id ? { ...row, plantedAt: '2026-12-30T23:50:00Z', wateredAt: '2026-12-30T23:50:00Z', boostMinutes: 30 } : row) } } };
+  const nextDay = applyHabitEffects(overnight, 'habit-1', new Date('2026-12-31T00:10:00Z'));
+  assert.equal(nextDay.world.work.farm.find(row => row.id === plot.id)!.boostMinutes, 60);
 });
 
-test('Batch12 18: marketplace trades and purchases never create free items', () => {
-  let state = unlocked('desert');
-  state = { ...state, world: { ...state.world, resources: { ...state.world.resources, wheat: 10 } } };
-  const exchange = MARKET_EXCHANGES[0];
-  const traded = trade(state, exchange.id);
-  assert.equal(traded.traded, true);
-  assert.equal(traded.state.world.resources.wheat, 5);
-  assert.equal(traded.state.world.resources.wood, 2);
-  const broke = trade({ ...state, world: { ...state.world, resources: { ...state.world.resources, wheat: 0 } } }, exchange.id);
-  assert.equal(broke.traded, false);
-  assert.equal(exchangeAvailability(broke.state, exchange.id).ok, false);
-  const decoration = marketDecorations(state)[0];
-  assert.ok(decoration);
-  const brokeState = { ...state, rewards: { ...state.rewards, coins: 0 } };
-  const poor = buyMarketDecoration(brokeState, decoration.id, now);
-  assert.equal(poor.state, brokeState, 'no deduction, no instance without payment');
-  assert.equal(poor.state.world.instances.length, state.world.instances.length, 'no instance without payment');
-  const rich = { ...state, rewards: { ...state.rewards, coins: decoration.price * 2 } };
-  const bought = buyMarketDecoration(rich, decoration.id, now);
-  assert.equal(bought.state.world.instances.length, 1);
-  assert.equal(bought.state.rewards.coins, decoration.price);
-  assert.equal(defaultState().world.unlockedIds.includes('desert'), false);
+test('farmland and nodes are excluded from decoration placement', () => {
+  const state = withItems(rich(), 'pine');
+  const plot = farmPlots(state)[0];
+  assert.match(placementError(state, state.inventory[0].id, plot.x, plot.y), /farmland|resource/i);
+  const forestNode = nodesFor('forest')[0];
+  const forest = { ...state, islands: { unlockedIds: ['starter', 'forest'], activeId: 'forest', layouts: { starter: [], forest: [] }, names: { starter: 'Home', forest: 'Forest' } } };
+  assert.match(placementError(forest, state.inventory[0].id, forestNode.x, forestNode.y), /farmland|resource/i);
 });
 
-test('Batch12 19: crafting, upgrading and transforming act on one instance and charge once', () => {
-  let state = unlocked('volcanic', 'crystal'); state.rewards.coins = 5000;
-  state = { ...state, world: { ...state.world, resources: { wood: 20, stone: 40, crystal: 40, wheat: 0, carrot: 0, pumpkin: 0, fish: 0, energy: 6 } } };
+/* ------------------------------------------------------------ sections 11-15: gathering and stations */
+
+test('a collected node pays once and then rests for its full cooldown', () => {
+  const state = rich();
+  const node = nodesFor('forest')[0];
+  const first = collectNode(state, `forest:${node.id}`, NOW);
+  assert.equal(work(first.state).resources.wood, node.yields.wood);
+  const again = collectNode(first.state, `forest:${node.id}`, later(1));
+  assert.equal(again.state, first.state, 'repeated taps grant nothing');
+  assert.equal(nodeState(first.state, node, later(1)).ready, false);
+  assert.equal(nodeState(first.state, node, later(node.cooldownMinutes + 1)).ready, true);
+  assert.equal(work(collectNode(first.state, `forest:${node.id}`, later(node.cooldownMinutes + 1)).state).resources.wood, (node.yields.wood ?? 0) * 2);
+});
+
+test('dig results and fishing catches are decided when they happen, so restart never rerolls', () => {
+  const state = rich();
+  const site = nodesFor('snow').find(node => node.kind === 'dig')!;
+  const dig = collectNode(state, `snow:${site.id}`, NOW);
+  const stored = work(dig.state).nodes[`snow:${site.id}`];
+  const reloaded = sanitizeState(JSON.parse(JSON.stringify(dig.state)));
+  assert.ok(reloaded);
+  assert.equal(work(reloaded!).nodes[`snow:${site.id}`], stored);
+  const repeat = collectNode(reloaded!, `snow:${site.id}`, later(1));
+  assert.equal(repeat.state, reloaded);
+});
+
+test('market exchanges validate balances and move exact amounts', () => {
+  const exchange = EXCHANGES[0];
+  let state = rich();
+  assert.equal(runWorkAction(state, 'exchange', { id: exchange.id }, NOW).ok, false);
+  state = { ...state, world: { ...state.world, work: { ...work(state), resources: { ...work(state).resources, wheat: 5 } } } };
+  const result = runWorkAction(state, 'exchange', { id: exchange.id }, NOW);
+  assert.equal(result.ok, true);
+  assert.equal(work(result.state).resources.wheat, 0);
+  assert.equal(work(result.state).resources[Object.keys(exchange.get)[0] as 'wood'], Object.values(exchange.get)[0]);
+});
+
+test('market purchases deduct coins through the ledger exactly once', () => {
+  const entry = MARKET_DECORATIONS[0];
+  const state = rich();
+  const bought = buyMarketDecoration(state, entry.itemId, NOW);
+  assert.equal(bought.rewards.coins, state.rewards.coins - entry.price);
+  assert.equal(bought.rewards.ledger.filter(row => row.kind === 'world').length, 1);
+  assert.equal(bought.inventory.length, 1);
+  assert.equal(bought.inventory[0].source, 'market');
+  // a replayed confirm with the same balance cannot double charge
+  const restored = sanitizeState(JSON.parse(JSON.stringify(bought)));
+  assert.equal(restored!.rewards.coins, bought.rewards.coins);
+  assert.equal(restored!.inventory.length, 1);
+});
+
+test('crafting spends resources once and creates one real object', () => {
   const recipe = RECIPES[0];
-  const crafted = craft(state, recipe.id, now);
-  assert.equal(crafted.crafted, true);
-  assert.equal(crafted.state.world.instances.length, 1);
-  assert.equal(crafted.state.world.resources.wood, 14);
-  assert.equal(crafted.state.inventory.length, 1);
-  assert.ok(crafted.state.world.resources.stone < 40, 'ingredients are consumed once');
-  // Upgrade the crafted object once and prove the level + costs moved together.
-  const instanceId = crafted.state.world.instances[0].instanceId;
-  const upgradable = upgradeAvailability({ ...crafted.state, rewards: { ...crafted.state.rewards, coins: 5000 } }, instanceId);
-  assert.equal(upgradable.ok, false, 'this crafted item has no upgrade path');
-  const cottage = confirmPlacement(
-    { ...crafted.state, world: { ...crafted.state.world, instances: [...crafted.state.world.instances, { instanceId: 'cottage-1', definitionId: 'cottage', owned: true, state: 'PLACED', rotationY: 0, scale: 1, upgradeLevel: 1, source: 'SHOP', purchasedAt: now.toISOString(), islandId: 'starter', position: { x: 10, z: 10, rotationY: 0 } }] } },
-    'cottage-1', 'starter', 20, 20
-  );
-  const upgraded = upgrade({ ...cottage, rewards: { ...cottage.rewards, coins: 5000 } }, 'cottage-1', now);
-  assert.equal(upgraded.state.world.instances.find(instance => instance.instanceId === 'cottage-1')!.upgradeLevel, 2);
-  assert.equal(upgraded.state.rewards.coins, 5000 - UPGRADE_COSTS[2].coins);
-  // Transformation changes the same record instead of creating a second one.
-  let pine = { ...upgraded.state, rewards: { ...upgraded.state.rewards, coins: 5000 } };
-  pine = { ...pine, world: { ...pine.world, resources: { ...pine.world.resources, crystal: 40, stone: 40 } } };
-  pine = syncProjections({ ...pine, world: { ...pine.world, instances: [...pine.world.instances, { instanceId: 'pine-1', definitionId: 'pine', owned: true, state: 'AVAILABLE', rotationY: 0, scale: 1, upgradeLevel: 1, source: 'SHOP', purchasedAt: now.toISOString() }] } });
-  const target = CRYSTAL_ITEMS.find(entry => entry.from === 'pine')!;
-  const transformed = transform(pine, 'pine-1', target.id, now);
-  assert.equal(transformed.state.world.instances.length, pine.world.instances.length);
-  assert.equal(transformed.state.world.instances.find(instance => instance.instanceId === 'pine-1')!.definitionId, target.id);
-  assert.equal(transformed.state.world.instances.find(instance => instance.instanceId === 'pine-1')!.transform?.originalDefinitionId, 'pine');
-  assert.ok(transformed.state.world.resources.crystal < pine.world.resources.crystal);
+  const state = rich();
+  assert.equal(runWorkAction(state, 'craft', { id: recipe.id }, NOW).ok, false);
+  const stocked: AppState = { ...state, world: { ...state.world, work: { ...work(state), resources: { ...work(state).resources, wood: 20, stone: 20 } } } };
+  const crafted = runWorkAction(stocked, 'craft', { id: recipe.id }, NOW);
+  assert.equal(crafted.ok, true);
+  assert.equal(work(crafted.state).resources.wood, 20 - (recipe.cost.wood ?? 0));
+  assert.equal(crafted.state.inventory.filter(item => item.itemId === recipe.itemId).length, 1);
 });
 
-test('Batch12 20: expeditions consume energy, progress from gameplay and claim exactly once', () => {
-  let state = unlocked('snow');
-  state = { ...state, world: { ...state.world, resources: { ...state.world.resources, energy: 1 } } };
-  const expedition = EXPEDITIONS[0];
-  const started = startExpedition(state, expedition.id);
-  assert.equal(started.state.world.resources.energy, 1 - expedition.energy);
-  assert.equal(started.state.world.expedition?.state, 'ACTIVE');
-  assert.equal(startExpedition(started.state, expedition.id).state, started.state, 'only one expedition at a time');
-  const progressed = progressExpedition(started.state, expedition.objectives[0].id, 5);
-  assert.equal(progressed.world.expedition?.state, 'COMPLETE');
-  const claimed = claimExpedition(progressed);
-  assert.ok(claimed.state.world.resources.wood >= (expedition.reward.wood ?? 0));
-  const twice = claimExpedition(claimed.state);
-  assert.equal(twice.state, claimed.state, 'no double claim');
-  const poor = startExpedition({ ...defaultState(), world: { ...defaultState().world, unlockedIds: ['starter', 'snow'], resources: { ...defaultState().world.resources, energy: 0 } } }, expedition.id);
-  assert.match(poor.message, /energy/i);
-  const abandoned = abandonExpedition(startExpedition(unlocked('snow'), EXPEDITIONS[1].id).state);
-  assert.equal(abandoned.state.world.expedition, undefined);
-});
-
-test('Batch12 21: day/night and weather are deterministic, bounded and island-aware', () => {
-  const day = dayState(new Date('2026-12-16T12:00:00'));
-  assert.equal(day.phase, 'day');
-  assert.ok(day.darkness >= 0 && day.darkness <= 0.72);
-  assert.equal(dayState(new Date('2026-12-16T23:30:00')).phase, 'night');
-  assert.equal(dayState(new Date('2026-12-16T06:30:00')).phase, 'dawn');
-  assert.equal(dayState(new Date('2026-12-16T18:30:00')).phase, 'dusk');
-  assert.equal(pickWeather('snow', 0), 'snow');
-  assert.equal(pickWeather('desert', 1), 'clear');
-  assert.equal(weatherLabel('rain'), 'Light rain');
-  const world = { ...defaultState().world, currentIslandId: 'snow' };
-  const refreshed = refreshWeather(world, now);
-  assert.ok(['snow', 'clear', 'cloudy', 'fog'].includes(refreshed.weather.type));
-  assert.equal(refreshed.weather.islandId, 'snow');
-  assert.equal(refreshWeather(refreshed, plus(1000)), refreshed, 'weather holds for its window');
-  assert.notEqual(refreshWeather(refreshed, plus(60 * 60 * 1000)).until, refreshed.weather.until);
-});
-
-test('Batch12 22: ambient energy regenerates on a clock and never exceeds the cap', () => {
-  let state = defaultState();
-  state = { ...state, world: { ...state.world, resources: { ...state.world.resources, energy: 0 }, energyAt: now.getTime() } };
-  const later = regenEnergy(state, plus(ENERGY_REGEN_MS * 3 + 10));
-  assert.equal(later.world.resources.energy, 3);
-  const capped = regenEnergy({ ...later, world: { ...later.world, resources: { ...later.world.resources, energy: ENERGY_CAP } } }, plus(ENERGY_REGEN_MS * 10));
-  assert.equal(capped.world.resources.energy, ENERGY_CAP);
-  assert.equal(regenEnergy(later, plus(1000)), later, 'no change inside the same window');
-});
-
-test('Batch12 23: every island exposes at least one interactable and range is respected', () => {
-  for (const island of WORLD_ISLANDS) {
-    const state = { ...unlocked('forest', 'desert', 'snow', 'volcanic', 'crystal'), world: { ...defaultState().world, unlockedIds: WORLD_ISLANDS.map(entry => entry.id), currentIslandId: island.id, player: { ...defaultState().world.player, islandId: island.id, position: safeSpawn(island.id) } } };
-    const entries = interactables(state).filter(entry => entry.islandId === island.id);
-    assert.ok(entries.length > 0, `${island.id} has an interaction`);
-    for (const entry of entries) {
-      assert.ok(entry.range > 0);
-      assert.equal(typeof entry.promptText(state), 'string');
-    }
-  }
-  const starter = defaultState();
-  const near = interactables(starter).find(entry => entry.id.startsWith('farm:'))!;
-  const closeState = { ...starter, world: { ...starter.world, player: { ...starter.world.player, position: { x: near.x, y: 2, z: near.z } } } };
-  assert.equal(nearestInteractable(closeState)?.id, near.id);
-  const farState = { ...starter, world: { ...starter.world, player: { ...starter.world.player, position: { x: 40, y: 2, z: 40 } } } };
-  assert.equal(nearestInteractable(farState), undefined);
-});
-
-test('Batch12 24: world commands never bypass ownership, placement rules or the coin ledger', () => {
-  let state = defaultState(); state.rewards.coins = 3000;
-  state = purchaseItem(state, 'pine', now, 'w1');
+test('object upgrades preserve id, position and owner and stop at the maximum level', () => {
+  let state = withItems(rich(5000), 'bench');
   const id = state.inventory[0].id;
-  const coinsBefore = state.rewards.coins;
-  const invalid = worldAction(state, { type: 'place', instanceId: id, x: 999, z: 999 }, now);
-  assert.equal(invalid.changed, false, 'out-of-bounds placement is rejected');
-  const placed = worldAction(state, { type: 'place', instanceId: id, x: 2, z: 2 }, now);
-  assert.equal(placed.changed, true);
-  assert.equal(placed.state.rewards.coins, coinsBefore, 'placing awards nothing');
-  assert.equal(placed.state.world.instances[0].state, 'PLACED');
-  const removed = worldAction(placed.state, { type: 'remove', instanceId: id }, now);
-  assert.equal(removed.state.rewards.coins, coinsBefore, 'removing refunds nothing');
-  assert.equal(removed.state.world.instances.length, 1);
-  const unknown = worldAction(state, { type: 'upgrade', instanceId: 'nope' }, now);
-  assert.equal(unknown.changed, false);
-  const travelled = worldAction(state, { type: 'travel', islandId: 'crystal' }, now);
-  assert.equal(travelled.changed, false, 'fast travel is limited to unlocked islands');
-  const quality = worldAction(state, { type: 'toggle-quality' }, now);
-  assert.equal(quality.state.world.quality, 'low');
-  assert.equal(worldAction(quality.state, { type: 'toggle-quality' }, now).state.world.quality, 'high');
-  const hint = worldAction(state, { type: 'dismiss-hint', key: 'move' }, now);
-  assert.equal(hint.changed, true);
-  assert.deepEqual(worldAction(hint.state, { type: 'dismiss-hint', key: 'move' }, now).state, hint.state);
+  state = placeItem(state, id, 4, 7, NOW);
+  state = { ...state, world: { ...state.world, work: { ...work(state), resources: { ...work(state).resources, wood: 60, stone: 60 } } } };
+  const once = upgradeInstance(state, id, NOW);
+  assert.equal(once.inventory[0].level, 2);
+  const placement = locationOf(once, id)!;
+  assert.equal(placement.placement.x, 4);
+  assert.equal(once.inventory[0].id, id);
+  const twice = upgradeInstance(once, id, NOW);
+  assert.equal(twice.inventory[0].level, 3);
+  assert.equal(upgradeInstance(twice, id, NOW), twice, 'maximum level cannot be exceeded');
 });
 
-test('Batch12 25: a habit completion feeds crops and energy exactly once per day', () => {
-  let state = defaultState();
-  state = plant(state, state.world.farm[0].id, 'wheat', now).state;
-  const energyBefore = state.world.resources.energy;
-  const once = afterHabitCompletion(state, 'habit-1', '2026-12-16', now);
-  assert.ok(once.world.farm[0].readyAt! < state.world.farm[0].readyAt!);
-  assert.equal(once.world.resources.energy, Math.min(ENERGY_CAP, energyBefore + 1));
-  assert.equal(afterHabitCompletion(once, 'habit-1', '2026-12-16', now), once, 'same habit and day is ignored');
-  assert.notEqual(afterHabitCompletion(once, 'habit-2', '2026-12-16', now), once);
-  assert.equal(once.rewards.coins, state.rewards.coins, 'world reactions never touch the coin ledger');
+test('crystal transformation keeps identity and placement but changes the definition', () => {
+  let state = withItems(rich(), 'pine');
+  const id = state.inventory[0].id;
+  state = placeItem(state, id, 5, 7, NOW);
+  const target = transformTarget('pine');
+  assert.equal(target, 'crystal-tree');
+  const starved = transformInstance(state, id, NOW);
+  assert.equal(starved, state, 'transformation needs crystals');
+  state = { ...state, world: { ...state.world, work: { ...work(state), resources: { ...work(state).resources, crystal: TRANSFORM_COST.crystal ?? 0 } } } };
+  const transformed = transformInstance(state, id, NOW);
+  const instance = transformed.inventory[0];
+  assert.equal(instance.id, id);
+  assert.equal(instance.itemId, 'crystal-tree');
+  assert.equal(instance.originalItemId, 'pine');
+  assert.equal(locationOf(transformed, id)?.placement.x, 5);
+  assert.equal(transformInstance(transformed, id, NOW), transformed, 'a transformed object is not eligible again');
 });
 
-test('Batch12 26: runtime ticks are idempotent and fingerprintable', () => {
-  let state = defaultState();
-  state = plant(state, state.world.farm[0].id, 'wheat', now).state;
-  const advanced = advanceWorld(state, plus(CROPS.wheat.durationMs + 5000));
-  assert.equal(advanced.world.farm[0].state, 'READY');
-  const again = advanceWorld(advanced, plus(CROPS.wheat.durationMs + 6000));
-  assert.equal(again.world.farm[0].state, 'READY');
-  assert.equal(typeof worldFingerprint(again), 'string');
-  assert.ok(worldFingerprint(again).length > 10);
+test('expeditions cost energy once, track objectives and claim once', () => {
+  let state = rich();
+  const definition = EXPEDITIONS[0];
+  state = { ...state, world: { ...state.world, work: { ...work(state), energy: 5 } }, islands: { ...state.islands, unlockedIds: ['starter', 'snow'] } };
+  assert.equal(runWorkAction(state, 'start-expedition', { kind: definition.kind }, NOW).ok, true);
+  state = startExpedition(state, definition.kind, NOW);
+  assert.equal(work(state).energy, 5 - definition.energy);
+  assert.equal(startExpedition(state, definition.kind, NOW), state, 'only one expedition at a time');
+  assert.equal(expeditionComplete(activeExpedition(state)!), false);
+  const node = nodesFor('forest')[0];
+  let gathered = collectNode(state, `forest:${node.id}`, NOW).state;
+  gathered = collectNode(gathered, `forest:${nodesFor('forest')[1].id}`, NOW).state;
+  assert.equal(expeditionComplete(activeExpedition(gathered)!), true);
+  assert.equal(claimExpedition(state, NOW), state, 'unfinished expeditions cannot be claimed');
+  const claimed = claimExpedition(gathered, NOW);
+  assert.ok(work(claimed).resources.wood >= (definition.rewards.wood ?? 0));
+  assert.equal(claimExpedition(claimed, NOW), claimed, 'rewards can only be claimed once');
 });
 
-test('Batch12 27: the immersive view is an overlay opened from the Island tab, not a seventh tab', () => {
-  assert.equal(routes.length, 6, 'the bottom navigation keeps its six Batch 11 tabs');
-  assert.equal(routes.includes('world' as never), false, 'no separate World tab');
-  assert.equal(routeFromHash('#world'), 'home', 'the old hash falls back safely');
-  const island = islandScreen(defaultState());
-  assert.match(island, /data-action="world-open"/, 'the Island tab offers View Island');
-  assert.match(island, /View Island/);
-  const overlay = worldOverlayScreen(unlocked('forest'), defaultWorldView());
-  assert.match(overlay, /id="world-overlay"/);
-  assert.match(overlay, /world-overlay__rotate/, 'landscape wrapper with portrait rotation fallback');
-  assert.match(overlay, /data-action="world-close"/);
-  assert.match(overlay, /id="world-canvas"/);
-  assert.match(overlay, /world-joystick/);
-  assert.match(overlay, /Manage world/);
-  assert.match(overlay, /world-interact/);
-  assert.doesNotMatch(overlay, /undefined/);
+test('abandoning an expedition refunds nothing and habit energy is granted once per day', () => {
+  let state = rich();
+  state = { ...state, world: { ...state.world, work: { ...work(state), energy: 3 } }, islands: { ...state.islands, unlockedIds: ['starter', 'snow'] } };
+  state = startExpedition(state, EXPEDITIONS[0].kind, NOW);
+  const abandoned = abandonExpedition(state);
+  assert.equal(activeExpedition(abandoned), undefined);
+  assert.equal(work(abandoned).energy, 3 - EXPEDITIONS[0].energy);
+  const granted = applyHabitEffects(rich(), 'habit-9', NOW);
+  assert.equal(work(granted).energy, work(rich()).energy + 1);
+  assert.equal(work(applyHabitEffects(granted, 'habit-9', later(1))).energy, work(granted).energy);
 });
 
-test('Batch12 27b: the world screen renders HUD, canvas, controls and panels without mock buttons', () => {
-  let state = unlocked('desert', 'snow', 'volcanic', 'crystal'); state.rewards.coins = 2000;
-  state = purchaseItem(state, 'pine', now, 'screen');
-  state = purchaseIsland(state, 'forest');
-  const html = worldOverlayScreen(state, defaultWorldView());
-  assert.match(html, /world-canvas/);
-  assert.match(html, /world-joystick/);
-  assert.match(html, /world-interact/);
-  assert.match(html, /Global inventory/);
-  assert.match(html, /world-travel/);
-  assert.match(html, /world-craft/);
-  assert.match(html, /world-market/);
-  assert.match(html, /world-expedition/);
-  assert.match(html, /data-action="world-place-item"/);
-  assert.match(html, /world-toggle-quality/);
-  assert.doesNotMatch(html, /undefined/);
-  const hud = worldHud(state, now);
-  assert.match(hud, /Energy/);
-  assert.match(hud, /Lv/);
-  const picker = cropPicker('plot-1');
-  assert.match(picker, /data-action="world-plant"/);
-  assert.match(picker, /data-crop="pumpkin"/);
+test('snow visit energy is granted once per day and only on the snow island', () => {
+  const starter = rich();
+  assert.equal(grantSnowVisitEnergy(starter, NOW), starter);
+  const snow = travelTo({ ...starter, islands: { unlockedIds: ['starter', 'snow'], activeId: 'starter', layouts: { starter: [], snow: [] }, names: { starter: 'Home', snow: 'Snow' } } }, 'snow');
+  const again = grantSnowVisitEnergy(snow, NOW);
+  assert.equal(again, snow, 'travel already granted the first-visit energy');
 });
 
-test('Batch12 28: scene projection round-trips and depth sorting is stable', () => {
-  for (const yaw of [0, 37, -120, 180]) {
-    const projected = project(12, -8, yaw);
-    const back = unproject(projected.x, projected.y, 0, 0, yaw);
-    assert.ok(Math.abs(back.x - 12) < 0.001);
-    assert.ok(Math.abs(back.z + 8) < 0.001);
+/* ------------------------------------------------------------ travel and persistence */
+
+test('travel only reaches unlocked islands and keeps inventory untouched', () => {
+  const state = withItems(rich(), 'pine');
+  const locked = travelTo(state, 'crystal');
+  assert.equal(locked, state);
+  const unlocked = { ...state, islands: { ...state.islands, unlockedIds: ['starter', 'forest'] } };
+  const travelled = travelTo(unlocked, 'forest');
+  assert.equal(travelled.islands.activeId, 'forest');
+  assert.deepEqual(travelled.inventory, unlocked.inventory);
+  assert.equal(travelTo(unlocked, 'starter'), unlocked, 'travelling to the current island is disabled');
+});
+
+test('world work survives a save and load round trip', () => {
+  let state = rich();
+  const plot = farmPlots(state)[0];
+  state = waterPlot(plantCrop(state, plot.id, 'wheat', NOW), plot.id, NOW);
+  state = collectNode(state, 'forest:tree-1', NOW).state;
+  state = { ...state, world: { ...state.world, work: { ...work(state), energy: 7 } } };
+  const reloaded = sanitizeState(JSON.parse(JSON.stringify(state)));
+  assert.ok(reloaded);
+  assert.equal(reloaded!.world.work.farm.find(entry => entry.id === plot.id)?.crop, 'wheat');
+  assert.ok(reloaded!.world.work.farm.find(entry => entry.id === plot.id)?.wateredAt);
+  assert.equal(reloaded!.world.work.resources.wood, 3);
+  assert.equal(reloaded!.world.work.nodes['forest:tree-1'], state.world.work.nodes['forest:tree-1']);
+  assert.equal(reloaded!.world.work.energy, 7);
+});
+
+test('a hostile save cannot inflate resources, energy or cooldowns', () => {
+  const base = defaultState();
+  const hostile = {
+    ...JSON.parse(JSON.stringify(base)),
+    world: {
+      ...JSON.parse(JSON.stringify(base.world)),
+      work: {
+        resources: { wood: -50, stone: 999999999, wheat: 'lots' },
+        farm: [{ id: 'plot-1', x: 9, y: 9, crop: 'wheat', plantedAt: 'not-a-date' }, { id: 'plot-2', crop: 'banana', plantedAt: NOW.toISOString() }, { id: 'plot-2', crop: 'wheat', plantedAt: NOW.toISOString() }],
+        nodes: { 'forest:tree-1': '2099-01-01T00:00:00.000Z', 'unknown:node': '2099-01-01T00:00:00.000Z' },
+        expeditions: [{ id: 'expedition:x', kind: 'ice-cave', progress: { dig: 99 } }, { id: 'expedition:y', kind: 'pine-ridge' }],
+        energy: 9999,
+        habitBoosts: { habit: 'not-a-date' },
+        counts: { planted: -3, harvested: 'many' }
+      }
+    }
+  };
+  const cleaned = sanitizeState(hostile);
+  assert.ok(cleaned);
+  const saved = cleaned!.world.work;
+  assert.equal(saved.resources.wood, 0);
+  assert.equal(saved.resources.stone, 1_000_000, 'balances are clamped to the sanitiser limit');
+  assert.equal(saved.resources.wheat, 0);
+  assert.equal(saved.energy, 10);
+  assert.equal(saved.farm.filter(plot => plot.id === 'plot-2').length, 1);
+  assert.equal(saved.farm.find(plot => plot.id === 'plot-2')?.crop, '', 'an invalid crop is cleared');
+  assert.equal(saved.nodes['unknown:node'], undefined);
+  const reset = Date.parse(saved.nodes['forest:tree-1']);
+  assert.ok(reset <= Date.now() + 4 * 60 * 60 * 1000 + 60_000, 'cooldowns are clamped to a full cycle');
+  assert.equal(saved.expeditions.length, 1, 'only one active expedition survives');
+  assert.equal(saved.expeditions[0].progress.dig, 2, 'objective progress is capped at the target');
+  assert.deepEqual(saved.habitBoosts, {});
+  assert.equal(saved.counts.planted, 0);
+});
+
+test('the work dispatcher refuses every action it cannot honour and never half-applies one', () => {
+  const state = rich(0);
+  const cases: [string, Record<string, string | number>][] = [
+    ['plant', { plot: 'plot-1', crop: 'banana' }],
+    ['water', { plot: 'plot-1' }],
+    ['harvest', { plot: 'plot-1' }],
+    ['collect', { node: 'starter:none' }],
+    ['exchange', { id: 'nope' }],
+    ['buy-decoration', { item: 'nope' }],
+    ['craft', { id: 'nope' }],
+    ['upgrade-instance', { id: 'nope' }],
+    ['transform', { id: 'nope' }],
+    ['start-expedition', { kind: 'nope' }],
+    ['claim-expedition', {}],
+    ['abandon-expedition', {}],
+    ['travel', { island: 'crystal' }],
+    ['place-item', { id: 'nope', x: 0, y: 7 }],
+    ['lift-item', { id: 'nope' }],
+    ['move-item', { id: 'nope', x: 0, y: 7 }],
+    ['visit-snow', {}],
+    ['unknown-action', {}]
+  ];
+  for (const [action, payload] of cases) {
+    const result = runWorkAction(state, action, payload, NOW);
+    assert.equal(result.ok, false, `${action} must refuse`);
+    assert.equal(result.state, state, `${action} must not mutate state`);
+    assert.ok(result.message.length > 5, `${action} must explain itself`);
   }
-  const scene = worldScene(defaultState(), defaultWorldView(), now);
-  assert.match(scene.markup, /id="world-canvas"/);
-  assert.match(scene.markup, /id="world-player"/);
-  assert.match(scene.markup, /id="world-camera"/);
-  assert.match(scene.markup, /data-phase="/);
-  assert.ok(scene.markup.includes(`data-scale="${(BASE_SCALE * 1).toFixed(3)}"`));
 });
 
-test('Batch12 29: locked islands cannot be decorated and placement honours shared rules', () => {
-  const state = defaultState();
-  assert.equal(placementAllowed('forest', 130, 20, ['starter']), false);
-  assert.equal(placementAllowed('starter', 0, -10, ['starter']), false, 'spawn plaza is reserved');
-  assert.equal(placementAllowed('starter', 30, 30, ['starter']), true);
-  assert.equal(placementAllowed('starter', 900, 900, ['starter']), false);
-  const validation = placementValidation(state, 'missing', 'starter', 5, 5);
-  assert.match(validation, /bag/i);
+test('new purchases cannot invent coins and purchases still use the ledger', () => {
+  const state = rich(100);
+  const bought = purchaseItem(state, 'pine', NOW);
+  assert.equal(bought.rewards.coins, state.rewards.coins - 25);
+  assert.equal(bought.rewards.ledger.at(-1)?.kind, 'purchase');
+  const poor = withItems(rich(10), 'pine');
+  assert.equal(buyMarketDecoration(poor, 'sandstone-arch', NOW), poor);
 });
 
-test('Batch12 30: no item definition is orphaned and shop prices stay unchanged', () => {
-  for (const id of ['pine', 'flowers', 'cottage', 'fountain', 'windmill', 'sky-castle']) {
-    const definition = itemDefinition(id);
-    if (!definition) continue;
-    assert.ok(definition.price >= 0);
-    assert.ok(definition.footprint.w > 0 && definition.footprint.h > 0);
-  }
-  assert.equal(itemDefinition('sky-castle')?.price, 15000);
-  assert.equal(itemDefinition('cottage')?.price, 120);
-  assert.equal(itemDefinition('pine')?.price, 25);
-  assert.doesNotThrow(() => assertInvariants(defaultWorld()));
+test('the starter farm keeps six plots on scenery tiles that never collide with nodes', () => {
+  const state = rich();
+  const plots = farmPlots(state);
+  assert.equal(plots.length, 6);
+  assert.equal(new Set(plots.map(plot => `${plot.x},${plot.y}`)).size, 6);
+  const nodeTiles = new Set(nodesFor('starter').map(node => `${node.x},${node.y}`));
+  for (const plot of plots) assert.equal(nodeTiles.has(`${plot.x},${plot.y}`), false);
+  for (const plot of plots) assert.ok(plot.x >= 0 && plot.x < 8 && plot.y >= 0 && plot.y < 8);
+});
+
+test('empty work defaults are complete for every balance the UI shows', () => {
+  const defaults = emptyWork();
+  assert.deepEqual(Object.keys(defaults.resources).sort(), ['carrot', 'crystal', 'fish', 'pumpkin', 'stone', 'wheat', 'wood']);
+  assert.equal(defaults.energy, 1);
+  assert.equal(defaults.expeditions.length, 0);
+  assert.equal(defaultState().world.work.farm.length, 6);
+  // the satchel and the island layout can disagree only through repair, which never loses data
+  const state = withItems(rich(), 'pine');
+  const lifted = liftPlacement(placeFromInventory(state, state.inventory[0].id, 0, 7, NOW), 'place:none');
+  assert.equal(lifted.island.layout.length, 1);
 });

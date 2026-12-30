@@ -1,11 +1,11 @@
-# Architecture — Batch 7 Beta
+# Architecture — Batch 8 Beta
 
 ## Principles
 
 - Extend the existing TypeScript/Vite/Capacitor project; no framework replacement, backend or paid API.
 - Feature folders own screen markup; shared components own icons, UI primitives, dialogs and the calendar; data modules own pure state logic and validation.
 - Six hash routes remain: `#home`, `#island`, `#habits`, `#shop`, `#progress`, `#settings`. Navigation works in a static host and Capacitor without server rewrites.
-- Android wraps bundled web assets, not a remote URL. App ID remains `com.habitisland.app`; Batch 7 beta version code/name are 5/1.0.0-beta.3. Installation update requires the same signing certificate.
+- Android wraps bundled web assets, not a remote URL. App ID remains `com.habitisland.app`; Batch 8 beta version code/name are 6/1.0.0-beta.4. Installation update requires the same signing certificate.
 
 ## Directory map
 
@@ -77,6 +77,6 @@ Authoritative atomic key: `habitisland:atomic:v1`, envelope `{ version: 1, revis
 
 ## Offline and Android
 
-Vite emits hashed JS/CSS and a local font. `scripts/build-pwa.mjs` hashes build files, generates a versioned service worker and precaches the shell/assets (the exact total follows the generated asset set; Batch 7 adds all six terrain and catalogue sprites to the offline bundle). Native Android bundles `dist` through `npx cap sync android` and does not register the browser service worker.
+Vite emits hashed JS/CSS and a local font. `scripts/build-pwa.mjs` hashes build files, generates a versioned service worker and precaches the shell/assets (the exact total follows the generated asset set; Batch 8 retains the local terrain/catalogue and adds ambient island states to the offline bundle). Native Android bundles `dist` through `npx cap sync android` and does not register the browser service worker.
 
 Android configuration remains min SDK 23, compile/target 35, Java 21, Gradle 8.11.1 (SHA-256 pinned), AGP 8.7.2. The APK workflow builds `assembleDebug`, verifies package ID/signature and uploads `app-debug.apk`. No signing secrets are required or included.
