@@ -1,4 +1,7 @@
 import type { AppState, IslandDefinition, IslandProgress } from '../types';
+import { withWorld } from '../world/inventory';
+import { safeSpawn } from '../world/layout';
+
 export const ISLANDS: IslandDefinition[] = [
   { id: 'starter', name: 'Starter Island', price: 0, theme: 'green', description: 'Your first quiet green home.', terrain: './assets/islands/starter.svg' },
   { id: 'forest', name: 'Forest Island', price: 500, theme: 'forest', description: 'Mossy groves and deep woodland shade.', terrain: './assets/islands/forest.svg' },
@@ -10,16 +13,34 @@ export const ISLANDS: IslandDefinition[] = [
 export const islandDefinition = (id: string) => ISLANDS.find(island => island.id === id);
 export const defaultIslandProgress = (): IslandProgress => ({ unlockedIds: ['starter'], activeId: 'starter', layouts: { starter: [] }, names: { starter: 'Evergreen Isle' } });
 
+// Single unlock record: one atomic deduction + unlock in the existing wallet and world state.
 export function purchaseIsland(state: AppState, id: string): AppState {
   const island = islandDefinition(id); const progress = state.islands;
-  if (!island || progress.unlockedIds.includes(id) || state.rewards.coins < island.price) return state;
-  return { ...state, rewards: { ...state.rewards, coins: state.rewards.coins - island.price, nonLedgerSpend: (state.rewards.nonLedgerSpend ?? 0) + island.price }, islands: { ...progress, unlockedIds: [...progress.unlockedIds, id] } };
+  if (!island || state.world.unlockedIds.includes(id) || state.rewards.coins < island.price) return state;
+  const next: AppState = {
+    ...state,
+    rewards: { ...state.rewards, coins: state.rewards.coins - island.price, nonLedgerSpend: (state.rewards.nonLedgerSpend ?? 0) + island.price },
+    islands: { ...progress, unlockedIds: [...progress.unlockedIds, id] }
+  };
+  return withWorld(next, { ...next.world, unlockedIds: [...next.world.unlockedIds, id] });
 }
 
 export function selectIsland(state: AppState, id: string): AppState {
-  const island = islandDefinition(id); if (!island || !state.islands.unlockedIds.includes(id) || state.islands.activeId === id) return state;
+  const island = islandDefinition(id);
+  if (!island || !state.world.unlockedIds.includes(id) || state.islands.activeId === id) return state;
   const layouts = { ...state.islands.layouts, [state.islands.activeId]: state.island.layout };
-  return { ...state, island: { name: state.islands.names[id] ?? island.name, layout: layouts[id] ?? [] }, islands: { ...state.islands, activeId: id, layouts, names: { ...state.islands.names, [state.islands.activeId]: state.island.name, [id]: state.islands.names[id] ?? island.name } } };
+  const spawn = safeSpawn(id);
+  const next: AppState = {
+    ...state,
+    island: { name: state.islands.names[id] ?? island.name, layout: layouts[id] ?? [] },
+    islands: { ...state.islands, activeId: id, layouts, names: { ...state.islands.names, [state.islands.activeId]: state.island.name, [id]: state.islands.names[id] ?? island.name } }
+  };
+  return withWorld(next, {
+    ...next.world,
+    currentIslandId: id,
+    player: { ...next.world.player, islandId: id, position: { ...spawn }, lastSafe: { ...spawn } },
+    lastSafe: { ...spawn }
+  });
 }
 
 export function renameActiveIsland(state: AppState, name: string): AppState {

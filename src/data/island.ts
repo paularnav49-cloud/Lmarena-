@@ -1,6 +1,8 @@
 import type { AppState, IslandPlacement } from '../types';
 import { makeId } from './ids';
 import { shopItem } from './shop';
+import { itemDefinition } from '../world/definitions';
+import { placeInstanceAt, removeInstance, tileToWorld } from '../world/inventory';
 
 export const GRID_SIZE = 8;
 export const GRID_ORIGIN = { x: 360, y: 275 };
@@ -25,7 +27,7 @@ export function placementAt(state: AppState, x: number, y: number): IslandPlacem
 
 export function placementError(state: AppState, inventoryId: string, x: number, y: number, movingId = ''): string {
   const entry = state.inventory.find(item => item.id === inventoryId);
-  if (!entry || !shopItem(entry.itemId)) return 'You do not own this decoration.';
+  if (!entry || !(shopItem(entry.itemId) || itemDefinition(entry.itemId))) return 'You do not own this decoration.';
   if (!validTile(x, y)) return 'Choose a tile on the island.';
   if (reservedTile(x, y, state.islands.activeId)) return 'That tile is reserved for the starter cottage or pond.';
   if (!availableTile(state, x, y, movingId)) return 'That tile is occupied. Choose an empty tile.';
@@ -33,24 +35,25 @@ export function placementError(state: AppState, inventoryId: string, x: number, 
   return '';
 }
 
-function withLayout(state: AppState, layout: IslandPlacement[]): AppState {
-  return { ...state, island: { ...state.island, layout }, islands: { ...state.islands, layouts: { ...state.islands.layouts, [state.islands.activeId]: layout } } };
-}
-
+// Legacy tile placement goes through the same global instance repository.
 export function placeItem(state: AppState, inventoryId: string, x: number, y: number, now = new Date()): AppState {
   if (placementError(state, inventoryId, x, y)) return state;
-  const entry = state.inventory.find(item => item.id === inventoryId)!;
-  const placement: IslandPlacement = { id: `place:${makeId()}`, inventoryId, itemId: entry.itemId, x, y, placedAt: now.toISOString() };
-  return withLayout(state, [...state.island.layout, placement]);
+  const worldPoint = tileToWorld(x, y);
+  return placeInstanceAt(state, inventoryId, state.islands.activeId, worldPoint.x, worldPoint.z, now);
 }
 
 export function movePlacement(state: AppState, placementId: string, x: number, y: number, now = new Date()): AppState {
   const current = state.island.layout.find(item => item.id === placementId);
   if (!current || (current.x === x && current.y === y) || placementError(state, current.inventoryId, x, y, placementId)) return state;
-  return withLayout(state, state.island.layout.map(item => item.id === placementId ? { ...item, x, y, movedAt: now.toISOString() } : item));
+  const worldPoint = tileToWorld(x, y);
+  const moved = removeInstance(state, current.inventoryId);
+  return placeInstanceAt(moved, current.inventoryId, state.islands.activeId, worldPoint.x, worldPoint.z, now, true);
 }
 
 export function removePlacement(state: AppState, placementId: string): AppState {
-  if (!state.island.layout.some(item => item.id === placementId)) return state;
-  return withLayout(state, state.island.layout.filter(item => item.id !== placementId));
+  const current = state.island.layout.find(item => item.id === placementId);
+  if (!current) return state;
+  return removeInstance(state, current.inventoryId);
 }
+
+export { makeId };

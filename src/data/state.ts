@@ -6,6 +6,8 @@ import { reservedTile, validTile } from './island';
 import { defaultRewards, rewardXPForCompletion, sanitizeRewards } from './rewards';
 import { shopItem } from './shop';
 import { defaultIslandProgress, ISLANDS, islandDefinition } from './islands';
+import { defaultWorld, sanitizeWorld, syncProjections } from '../world/inventory';
+import { itemDefinition } from '../world/definitions';
 
 export const STORAGE_KEY = 'habitisland:data:v1';
 export const HISTORY_KEY = 'habitisland:history:v1';
@@ -20,7 +22,8 @@ export function defaultState(): AppState {
     island: { name: 'Evergreen Isle', layout: [] },
     islands: defaultIslandProgress(),
     preferences: { motion: 'gentle', theme: 'system', remindersEnabled: false, reminderTime: '20:00', reminderTimes: {} },
-    habits: [], completions: [], rewards: defaultRewards(), inventory: [], purchases: []
+    habits: [], completions: [], rewards: defaultRewards(), inventory: [], purchases: [],
+    world: defaultWorld()
   };
 }
 
@@ -60,7 +63,7 @@ function timestamp(value: unknown, fallback = new Date().toISOString()): string 
 }
 
 function safeId(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 160; }
-function safeItem(value: unknown): value is string { return typeof value === 'string' && Boolean(shopItem(value)); }
+function safeItem(value: unknown): value is string { return typeof value === 'string' && Boolean(shopItem(value) || itemDefinition(value)); }
 
 function sanitizeInventory(value: unknown): InventoryItem[] {
   if (!Array.isArray(value)) return [];
@@ -180,10 +183,12 @@ export function sanitizeState(value: unknown, history?: unknown): AppState | nul
     profile: { name: text(value.profile.name, '', 32), onboarded: value.profile.onboarded === true, startedAt: timestamp(value.profile.startedAt, base.profile.startedAt), startedDate: validDate(value.profile.startedDate) ? value.profile.startedDate : localDate(new Date(timestamp(value.profile.startedAt, base.profile.startedAt))) },
     island: { name: islandName, layout }, islands: worlds,
     preferences: { motion: value.preferences.motion === 'reduced' ? 'reduced' : 'gentle', theme: ['system', 'light', 'dark'].includes(String(value.preferences.theme)) ? value.preferences.theme as 'system' | 'light' | 'dark' : 'system', remindersEnabled: value.preferences.remindersEnabled === true, reminderTime: typeof value.preferences.reminderTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.preferences.reminderTime) ? value.preferences.reminderTime : '20:00', reminderTimes: isRecord(value.preferences.reminderTimes) ? Object.fromEntries(Object.entries(value.preferences.reminderTimes).filter(([id, time]) => habits.some(h => h.id === id) && typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)).slice(0, 20)) as Record<string, string> : {} },
-    habits, completions: [...byPair.values()].sort((a, b) => a.date.localeCompare(b.date) || a.completedAt.localeCompare(b.completedAt)), rewards, inventory, purchases
+    habits, completions: [...byPair.values()].sort((a, b) => a.date.localeCompare(b.date) || a.completedAt.localeCompare(b.completedAt)), rewards, inventory, purchases,
+    world: defaultWorld()
   };
   if (isRecord(value.rewards) && result.rewards.history.length) result.completions = result.completions.map(record => ({ ...record, xp: rewardXPForCompletion(result, record) }));
-  return result;
+  const world = sanitizeWorld(value.world, result);
+  return syncProjections({ ...result, world });
 }
 
 export function createHabit(title: string, iconChoice: HabitIcon = 'leaf', fields: Partial<Habit> = {}): Habit {

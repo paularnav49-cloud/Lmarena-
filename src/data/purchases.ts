@@ -2,6 +2,7 @@ import type { AppState, CoinTransaction, PurchaseTransaction } from '../types';
 import { localDate } from './dates';
 import { makeId } from './ids';
 import { shopItem } from './shop';
+import { acquireInstanceWithId } from '../world/inventory';
 
 export const PURCHASE_GUARD_MS = 800;
 
@@ -31,7 +32,8 @@ export function purchaseItem(state: AppState, itemId: string, now = new Date(), 
   const purchase: PurchaseTransaction = { id, itemId, inventoryId, price: item.price, date, at, balanceAfter, ...(requestId ? { requestId } : {}) };
   const transaction: CoinTransaction = { id, kind: 'purchase', date, amount: -item.price, balanceAfter, at, itemId, inventoryId, purchaseId: id, title: item.name };
   const opening: CoinTransaction[] = !state.rewards.ledger.length && state.rewards.coins > 0 ? [{ id: 'opening-balance', kind: 'opening-balance', date, amount: state.rewards.coins, balanceAfter: state.rewards.coins, at, title: 'Existing coin balance' }] : [];
-  return { ...state, rewards: { ...state.rewards, coins: balanceAfter, ledger: [...state.rewards.ledger, ...opening, transaction] }, inventory: [...state.inventory, { id: inventoryId, itemId, purchasedAt: at }], purchases: [...state.purchases, purchase] };
+  const purchased = { ...state, rewards: { ...state.rewards, coins: balanceAfter, ledger: [...state.rewards.ledger, ...opening, transaction] }, purchases: [...state.purchases, purchase] };
+  return acquireInstanceWithId(purchased, itemId, inventoryId, 'SHOP', now);
 }
 
 export const buyItem = purchaseItem;
