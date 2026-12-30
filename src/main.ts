@@ -2,7 +2,7 @@ import './styles/main.css';
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { scheduledReminderNotifications } from './data/reminders';
-import type { HabitCategory, HabitDifficulty, HabitDraft, HabitIcon, HabitSchedule, Route, Weekday } from './types';
+import type { AppState, HabitCategory, HabitDifficulty, HabitDraft, HabitIcon, HabitSchedule, Route, Weekday } from './types';
 import { Store } from './app/store';
 import { navigate, routeFromHash, routeNames, routes } from './app/router';
 import { defaultState, createHabit } from './data/state';
@@ -21,6 +21,12 @@ import { calendarMarkup } from './components/calendar';
 import { closeModal, openModal, toast } from './components/modal';
 import { homeScreen } from './features/home';
 import { defaultIslandView, islandScreen } from './features/island';
+import { worldScreen, cropPicker, barrierDialog, defaultWorldView, type WorldViewState } from './features/world';
+import { worldAction, afterHabitCompletion, type WorldCommand } from './world/actions';
+import { advanceWorld, createTickLoop } from './world/runtime';
+import { mountWorldControls } from './world/controls';
+import { nearestInteractable } from './world/interaction';
+import { barrierEncounter } from './world/barriers';
 import { habitsScreen, habitForm, type HabitFilter } from './features/habits';
 import { shopScreen, shopPreview, type ShopFilter } from './features/shop';
 import { progressScreen, habitHistoryContent, moveWeek } from './features/progress';
@@ -42,6 +48,11 @@ let suppressOnboarding = false;
 let offlineReady = native;
 let currentDay = localDate();
 let islandView = defaultIslandView();
+let worldView: WorldViewState = defaultWorldView();
+let unmountWorldControls: (() => void) | null = null;
+let worldMoving = false;
+let worldSilentCommit = false;
+let barrierPromptFor = '';
 let calendarCursor = monthCursor();
 const purchaseTaps = new Map<string, number>();
 let pointerDrag: { id: string; x: number; y: number; moved: boolean } | null = null;
@@ -101,7 +112,7 @@ function render(preserve = false): void {
   if (!main) return;
   const state = store.get();
   const screens: Record<Route, () => string> = {
-    home: () => homeScreen(state), island: () => islandScreen(state, islandView), habits: () => habitsScreen(state, habitFilter, categoryFilter),
+    home: () => homeScreen(state), world: () => worldScreen(state, worldView, worldMoving), island: () => islandScreen(state, islandView), habits: () => habitsScreen(state, habitFilter, categoryFilter),
     shop: () => shopScreen(shopFilter, state), progress: () => progressScreen(state, weekEnd, historyFilter),
     settings: () => settingsScreen(state, store.persistent, native, offlineReady, Boolean(installPrompt))
   };
@@ -116,6 +127,18 @@ function render(preserve = false): void {
     if (activeRoute) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   });
   if (preserve && focusKey) app.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+  mountWorld();
+  maybePromptBarrier();
+}
+
+// One dialog per approach: the flag only clears when the player steps away from that barrier.
+function maybePromptBarrier(): void {
+  if (route !== 'world') { barrierPromptFor = ''; return; }
+  const encounter = barrierEncounter(store.get());
+  if (!encounter) { barrierPromptFor = ''; return; }
+  if (barrierPromptFor === encounter.id || document.querySelector('dialog.modal')) return;
+  barrierPromptFor = encounter.id;
+  openModal(barrierDialog(store.get(), encounter.destinationId), { label: 'Locked island' });
 }
 
 function changeRoute(): void {
@@ -223,7 +246,12 @@ async function handleAction(target: HTMLElement): Promise<void> {
       if (!habit || habit.status !== 'active') break;
       const before = store.get(); const wasDone = hasCompletion(before, id, date);
       if (!wasDone && !isScheduled(habit, date, before)) { toast('This habit is not scheduled today.'); break; }
-      store.update(state => wasDone ? undoCompletion(state, id, date) : completeHabit(state, id, date));
+      store.update(state => {
+        if (wasDone) return undoCompletion(state, id, date);
+        const completed = completeHabit(state, id, date);
+        // Genuine completion only: world crops and energy react, the coin ledger does not change again.
+        return completed === state ? state : afterHabitCompletion(completed, id, date);
+      });
       if (store.get() !== before) toast(rewardFeedback(before, store.get(), date, wasDone ? 'undo' : 'complete')); break;
     }
     case 'habit-filter': habitFilter = (target.dataset.filter ?? 'all') as HabitFilter; render(); break;
@@ -298,6 +326,65 @@ async function handleAction(target: HTMLElement): Promise<void> {
       if (islandView.placementId) { moveAt(islandView.placementId, x, y); break; }
       toast('Choose an owned decoration and tap Place first.'); break;
     }
+    case 'world-interact': {
+      const target = nearestInteractable(store.get());
+      if (!target) { toast('Walk closer to a field, tree or station first.'); break; }
+      if (target.action === 'world-plant' && target.payload.plotId) { openModal(cropPicker(target.payload.plotId), { label: 'Plant a seed' }); break; }
+      if (target.action === 'world-gather') { runWorldCommand({ type: 'gather', nodeId: target.payload.nodeId }); break; }
+      if (target.action === 'world-fish') { runWorldCommand({ type: 'fish', holeId: target.payload.holeId }); break; }
+      if (target.action === 'world-dig') { runWorldCommand({ type: 'dig', siteId: target.payload.siteId }); break; }
+      if (target.action === 'world-water') { runWorldCommand({ type: 'water', plotId: target.payload.plotId }); break; }
+      if (target.action === 'world-harvest') { runWorldCommand({ type: 'harvest', plotId: target.payload.plotId }); break; }
+      if (target.action === 'world-travel-portal' && target.payload.islandId) { runWorldCommand({ type: 'travel', islandId: target.payload.islandId }); break; }
+      const panel = target.action.replace('world-open-', 'world-');
+      scrollWorldPanel(target.action === 'world-open-upgrade' ? 'world-inventory' : panel);
+      break;
+    }
+    case 'world-plant': {
+      const plotId = target.dataset.plot ?? ''; const crop = (target.dataset.crop ?? 'wheat') as 'wheat' | 'carrot' | 'pumpkin';
+      closeModal();
+      runWorldCommand({ type: 'plant', plotId, crop });
+      break;
+    }
+    case 'world-water': runWorldCommand({ type: 'water', plotId: target.dataset.plot ?? '' }); break;
+    case 'world-harvest': runWorldCommand({ type: 'harvest', plotId: target.dataset.plot ?? '' }); break;
+    case 'world-gather': runWorldCommand({ type: 'gather', nodeId: target.dataset.node ?? '' }); break;
+    case 'world-fish': runWorldCommand({ type: 'fish', holeId: target.dataset.hole ?? '' }); break;
+    case 'world-dig': runWorldCommand({ type: 'dig', siteId: target.dataset.site ?? '' }); break;
+    case 'world-trade': runWorldCommand({ type: 'trade', tradeId: target.dataset.id ?? '' }); break;
+    case 'world-market-buy': runWorldCommand({ type: 'market-buy', definitionId: target.dataset.id ?? '' }); break;
+    case 'world-craft': runWorldCommand({ type: 'craft', recipeId: target.dataset.id ?? '' }); break;
+    case 'world-upgrade': runWorldCommand({ type: 'upgrade', instanceId: target.dataset.id ?? '' }); break;
+    case 'world-transform': runWorldCommand({ type: 'transform', instanceId: target.dataset.id ?? '', definitionId: target.dataset.def ?? '' }); break;
+    case 'world-expedition-start': runWorldCommand({ type: 'expedition-start', expeditionId: target.dataset.id ?? '' }); break;
+    case 'world-expedition-claim': runWorldCommand({ type: 'expedition-claim' }); break;
+    case 'world-expedition-abandon': runWorldCommand({ type: 'expedition-abandon' }); break;
+    case 'world-travel': runWorldCommand({ type: 'travel', islandId: target.dataset.id ?? '' }); break;
+    case 'world-remove-item': runWorldCommand({ type: 'remove', instanceId: target.dataset.id ?? '' }); break;
+    case 'world-place-item': {
+      const instanceId = target.dataset.id ?? '';
+      worldView = { ...worldView, placingInstanceId: instanceId, selectedInstanceId: instanceId, moving: false };
+      runWorldCommand({ type: 'begin-placement', instanceId });
+      scrollWorldPanel('world-canvas-wrap');
+      break;
+    }
+    case 'world-open-inventory': scrollWorldPanel('world-inventory'); break;
+    case 'world-open-travel': scrollWorldPanel('world-travel'); break;
+    case 'world-open-farm': scrollWorldPanel('world-farm'); break;
+    case 'world-open-market': scrollWorldPanel('world-market'); break;
+    case 'world-open-craft': scrollWorldPanel('world-craft'); break;
+    case 'world-open-transform': scrollWorldPanel('world-transform'); break;
+    case 'world-open-upgrade': scrollWorldPanel('world-inventory'); break;
+    case 'world-open-expedition': scrollWorldPanel('world-expedition'); break;
+    case 'world-dismiss-hint': runWorldCommand({ type: 'dismiss-hint', key: target.dataset.id ?? '' }); break;
+    case 'world-toggle-quality': runWorldCommand({ type: 'toggle-quality' }); break;
+    case 'world-cancel-placement': {
+      const instanceId = worldView.placingInstanceId;
+      worldView = { ...worldView, placingInstanceId: '', selectedInstanceId: '' };
+      if (instanceId) runWorldCommand({ type: 'cancel-placement', instanceId });
+      render();
+      break;
+    }
     case 'reward-history': openModal(rewardHistoryContent(store.get()), { label: 'Reward history', wide: true }); break;
     case 'toggle-motion': store.update(state => ({ ...state, preferences: { ...state.preferences, motion: state.preferences.motion === 'gentle' ? 'reduced' : 'gentle' } })); break;
     case 'toggle-reminders': if (store.get().preferences.remindersEnabled) { store.update(state => ({...state, preferences:{...state.preferences, remindersEnabled:false}})); toast('Habit reminders turned off.'); } else await enableLocalReminders(); break;
@@ -348,7 +435,7 @@ function handleForm(form: HTMLFormElement): void {
     if (!habit || habit.status !== 'active' || !validDate(date) || date > localDate() || date < habit.createdDate) { toast('Choose today or a past date from the habit’s creation.'); return; }
     if (hasCompletion(state, id, date)) { toast('This date is already recorded.'); return; }
     if (!isScheduled(habit, date, state)) { toast('This date is not scheduled, or the weekly target is already met.'); return; }
-    store.update(value => completeHabit(value, id, date)); showHistory(id); if (store.get() !== state) toast(rewardFeedback(state, store.get(), date, 'complete'));
+    store.update(value => { const completed = completeHabit(value, id, date); return completed === value ? value : afterHabitCompletion(completed, id, date); }); showHistory(id); if (store.get() !== state) toast(rewardFeedback(state, store.get(), date, 'complete'));
   } else if (form.dataset.form === 'profile') {
     const name = String(data.get('name') ?? '').trim().slice(0, 32); store.update(state => ({ ...state, profile: { ...state.profile, name } })); closeModal(); toast('Name saved.');
   } else if (form.dataset.form === 'island') {
@@ -356,7 +443,75 @@ function handleForm(form: HTMLFormElement): void {
   }
 }
 
-app.innerHTML = shell(); render(); store.subscribe(() => { render(true); queueReminderSync(); }); queueReminderSync();
+// Movement commits update the save without rebuilding the screen, so the joystick keeps its pointer.
+function commitWorldState(state: AppState): void {
+  if (state === store.get()) return;
+  worldSilentCommit = true;
+  store.update(() => state);
+}
+
+function mountWorld(): void {
+  unmountWorldControls?.();
+  unmountWorldControls = null;
+  if (route !== 'world') return;
+  worldMoving = false;
+  unmountWorldControls = mountWorldControls({
+    getState: () => store.get(),
+    commit: commitWorldState,
+    rerender: () => render(true),
+    isPlacing: () => Boolean(worldView.placingInstanceId),
+    placeAt: (x, z) => {
+      const instanceId = worldView.placingInstanceId;
+      if (!instanceId) return;
+      worldView = { ...worldView, placingInstanceId: '', selectedInstanceId: instanceId };
+      runWorldCommand({ type: 'place', instanceId, x, z });
+    },
+    interact: () => {
+      const target = nearestInteractable(store.get());
+      if (!target) { toast('Walk closer to a field, tree or station first.'); return; }
+      if (target.action === 'world-plant' && target.payload.plotId) { openModal(cropPicker(target.payload.plotId), { label: 'Plant a seed' }); return; }
+      if (target.action === 'world-open-market') return scrollWorldPanel('world-market');
+      if (target.action === 'world-open-craft') return scrollWorldPanel('world-craft');
+      if (target.action === 'world-open-upgrade') return scrollWorldPanel('world-inventory');
+      if (target.action === 'world-open-transform') return scrollWorldPanel('world-transform');
+      if (target.action === 'world-open-expedition') return scrollWorldPanel('world-expedition');
+      if (target.action === 'world-open-travel') return scrollWorldPanel('world-travel');
+      if (target.action === 'world-open-farm') return scrollWorldPanel('world-farm');
+      if (target.action === 'world-gather') return runWorldCommand({ type: 'gather', nodeId: target.payload.nodeId });
+      if (target.action === 'world-fish') return runWorldCommand({ type: 'fish', holeId: target.payload.holeId });
+      if (target.action === 'world-dig') return runWorldCommand({ type: 'dig', siteId: target.payload.siteId });
+      if (target.action === 'world-water') return runWorldCommand({ type: 'water', plotId: target.payload.plotId });
+      if (target.action === 'world-harvest') return runWorldCommand({ type: 'harvest', plotId: target.payload.plotId });
+      if (target.action === 'world-travel-portal' && target.payload.islandId) return runWorldCommand({ type: 'travel', islandId: target.payload.islandId });
+    }
+  });
+}
+
+function scrollWorldPanel(id: string): void {
+  document.getElementById(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+function runWorldCommand(command: WorldCommand): void {
+  const before = store.get();
+  const outcome = worldAction(before, command, new Date());
+  if (outcome.changed) {
+    store.update(() => outcome.state);
+    if (outcome.message) toast(outcome.message);
+    if (command.type === 'travel') worldView = { ...worldView, selectedInstanceId: '', placingInstanceId: '' };
+  } else if (outcome.message) toast(outcome.message);
+}
+
+app.innerHTML = shell(); render();
+store.subscribe(() => { if (worldSilentCommit) { worldSilentCommit = false; return; } render(true); queueReminderSync(); });
+queueReminderSync();
+createTickLoop(() => {
+  const before = store.get();
+  const next = advanceWorld(before, new Date());
+  if (next === before) return;
+  // While the world screen is open the tick lands silently, so an in-progress joystick drag survives.
+  if (route === 'world') commitWorldState(next); else store.update(() => next);
+}).start();
+{ const advanced = advanceWorld(store.get(), new Date()); if (advanced !== store.get()) store.update(() => advanced); }
 window.addEventListener('hashchange', changeRoute);
 window.addEventListener('habitisland:navigate', changeRoute);
 window.addEventListener('online', () => render()); window.addEventListener('offline', () => render());
