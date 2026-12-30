@@ -33,9 +33,26 @@ pets, living weather, native `GameOrientationPlugin`.
 | 18. Landscape HUD | Resource strip in the landscape viewer, joystick/look/bag/help/exit layout preserved, safe-area insets respected |
 | 19. Economy | Coins move only through the reward ledger (`kind: 'world'`, sanitised and titled); resources are clamped on load |
 
+## Where the systems live
+
+Batch 12 is implemented **inside the existing View Island environment**, not beside it. The Island
+tab keeps its original "View Island" button; tapping it opens the same `island-viewer` route and the
+same `startGame3d` landscape scene. Inside that scene the player now gets:
+
+- a **Work drawer** in the landscape HUD (`Work` button) holding farming, gathering, market,
+  expeditions, the forge, crystals, the satchel and fast travel;
+- a **proximity prompt**: walking up to a plot or node offers Water / Harvest / Collect and performs
+  it in-world;
+- **double-tap** on a plot or resource node acting on it directly (placements keep their existing
+  double-tap menu);
+- an in-game **resource strip**, **toasts** for every action and the existing exit / bag / help /
+  camera-reset controls, all respecting safe-area insets.
+
 The landscape viewer keeps its orientation lock, immersive mode, floating joystick, orbit camera,
 double-tap interaction and per-island saved player position, and now also draws the farmland,
-crops by stage, resource nodes (including depleted states) and upgraded objects.
+crops by stage, resource nodes (including depleted states) and upgraded objects. There is no second
+gameplay surface: the 2D island tab no longer mirrors the farm or the market, and no tab, route or
+Activity was added.
 
 ## Known gaps (reported, not hidden)
 
