@@ -21,7 +21,7 @@ import { calendarMarkup } from './components/calendar';
 import { closeModal, openModal, toast } from './components/modal';
 import { homeScreen } from './features/home';
 import { defaultIslandView, islandScreen } from './features/island';
-import { worldScreen, cropPicker, barrierDialog, defaultWorldView, type WorldViewState } from './features/world';
+import { worldOverlayScreen, cropPicker, barrierDialog, defaultWorldView, type WorldViewState } from './features/world';
 import { worldAction, afterHabitCompletion, type WorldCommand } from './world/actions';
 import { advanceWorld, createTickLoop } from './world/runtime';
 import { mountWorldControls } from './world/controls';
@@ -52,6 +52,7 @@ let worldView: WorldViewState = defaultWorldView();
 let unmountWorldControls: (() => void) | null = null;
 let worldMoving = false;
 let worldSilentCommit = false;
+let worldOverlayOpen = false;
 let barrierPromptFor = '';
 let calendarCursor = monthCursor();
 const purchaseTaps = new Map<string, number>();
@@ -112,7 +113,7 @@ function render(preserve = false): void {
   if (!main) return;
   const state = store.get();
   const screens: Record<Route, () => string> = {
-    home: () => homeScreen(state), world: () => worldScreen(state, worldView, worldMoving), island: () => islandScreen(state, islandView), habits: () => habitsScreen(state, habitFilter, categoryFilter),
+    home: () => homeScreen(state), island: () => islandScreen(state, islandView), habits: () => habitsScreen(state, habitFilter, categoryFilter),
     shop: () => shopScreen(shopFilter, state), progress: () => progressScreen(state, weekEnd, historyFilter),
     settings: () => settingsScreen(state, store.persistent, native, offlineReady, Boolean(installPrompt))
   };
@@ -127,13 +128,59 @@ function render(preserve = false): void {
     if (activeRoute) link.setAttribute('aria-current', 'page'); else link.removeAttribute('aria-current');
   });
   if (preserve && focusKey) app.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+  renderWorldOverlay(state);
   mountWorld();
   maybePromptBarrier();
 }
 
+// The immersive world is an overlay, not a tab: it opens from the Island tab's "View Island" button
+// and takes over the screen in landscape, then returns exactly where the player was.
+function renderWorldOverlay(state: AppState): void {
+  const existing = document.getElementById('world-overlay');
+  if (!worldOverlayOpen) {
+    existing?.remove();
+    document.body.classList.remove('world-mode');
+    return;
+  }
+  document.body.classList.add('world-mode');
+  // Keep the "Manage world" drawer and its scroll position across live re-renders.
+  const sheetOpen = existing?.querySelector('.world-overlay__sheet')?.hasAttribute('open') ?? false;
+  const sheetScroll = existing?.querySelector<HTMLElement>('.world-overlay__panels')?.scrollTop ?? 0;
+  const markup = worldOverlayScreen(state, worldView, worldMoving);
+  if (existing) existing.outerHTML = markup; else document.body.insertAdjacentHTML('beforeend', markup);
+  const sheet = document.querySelector<HTMLDetailsElement>('.world-overlay__sheet');
+  if (sheet && sheetOpen) sheet.open = true;
+  const panels = document.querySelector<HTMLElement>('.world-overlay__panels');
+  if (panels && sheetScroll) panels.scrollTop = sheetScroll;
+}
+
+function openWorldOverlay(): void {
+  worldOverlayOpen = true;
+  if (route !== 'island') { navigate('island'); return; }
+  render();
+  // Best effort: real landscape on Android, CSS rotation is the guaranteed fallback.
+  const root = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => Promise<void> };
+  try {
+    const request = root.requestFullscreen?.() ?? root.webkitRequestFullscreen?.();
+    Promise.resolve(request).catch(() => undefined);
+  } catch { /* fullscreen is optional */ }
+  try {
+    const orientation = screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void> };
+    orientation?.lock?.('landscape').catch(() => undefined);
+  } catch { /* orientation lock is optional */ }
+}
+
+function closeWorldOverlay(): void {
+  worldOverlayOpen = false;
+  if (document.fullscreenElement) { document.exitFullscreen?.().catch(() => undefined); }
+  try { screen.orientation?.unlock?.(); } catch { /* not supported */ }
+  worldView = { ...worldView, placingInstanceId: '' };
+  render();
+}
+
 // One dialog per approach: the flag only clears when the player steps away from that barrier.
 function maybePromptBarrier(): void {
-  if (route !== 'world') { barrierPromptFor = ''; return; }
+  if (!worldOverlayOpen) { barrierPromptFor = ''; return; }
   const encounter = barrierEncounter(store.get());
   if (!encounter) { barrierPromptFor = ''; return; }
   if (barrierPromptFor === encounter.id || document.querySelector('dialog.modal')) return;
@@ -143,6 +190,7 @@ function maybePromptBarrier(): void {
 
 function changeRoute(): void {
   route = routeFromHash(window.location.hash);
+  if (worldOverlayOpen && route !== 'island') closeWorldOverlay();
   render(); window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
 }
 
@@ -326,6 +374,8 @@ async function handleAction(target: HTMLElement): Promise<void> {
       if (islandView.placementId) { moveAt(islandView.placementId, x, y); break; }
       toast('Choose an owned decoration and tap Place first.'); break;
     }
+    case 'world-open': openWorldOverlay(); break;
+    case 'world-close': closeWorldOverlay(); break;
     case 'world-interact': {
       const target = nearestInteractable(store.get());
       if (!target) { toast('Walk closer to a field, tree or station first.'); break; }
@@ -453,7 +503,7 @@ function commitWorldState(state: AppState): void {
 function mountWorld(): void {
   unmountWorldControls?.();
   unmountWorldControls = null;
-  if (route !== 'world') return;
+  if (!worldOverlayOpen) return;
   worldMoving = false;
   unmountWorldControls = mountWorldControls({
     getState: () => store.get(),
@@ -509,9 +559,11 @@ createTickLoop(() => {
   const next = advanceWorld(before, new Date());
   if (next === before) return;
   // While the world screen is open the tick lands silently, so an in-progress joystick drag survives.
-  if (route === 'world') commitWorldState(next); else store.update(() => next);
+  if (worldOverlayOpen) commitWorldState(next); else store.update(() => next);
 }).start();
 { const advanced = advanceWorld(store.get(), new Date()); if (advanced !== store.get()) store.update(() => advanced); }
+window.addEventListener('keydown', event => { if (event.key === 'Escape' && worldOverlayOpen) closeWorldOverlay(); });
+window.addEventListener('popstate', () => { if (worldOverlayOpen) closeWorldOverlay(); });
 window.addEventListener('hashchange', changeRoute);
 window.addEventListener('habitisland:navigate', changeRoute);
 window.addEventListener('online', () => render()); window.addEventListener('offline', () => render());

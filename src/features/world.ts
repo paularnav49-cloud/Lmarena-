@@ -2,10 +2,10 @@
 // This is a presentation layer only: every button dispatches a world command handled by actions.ts.
 import type { AppState } from '../types';
 import { icon } from '../components/icons';
-import { asset, button, escapeHtml, pageHeading, sectionHeading, textLink } from '../components/ui';
+import { asset, escapeHtml, sectionHeading, textLink } from '../components/ui';
 import { itemDefinition, CROPS, ENERGY_CAP } from '../world/definitions';
 import { worldScene, defaultWorldView, type WorldViewState } from '../world/render';
-import { worldHud, worldMiniMap, hudOverlayMarkup } from '../world/hud';
+import { worldHud, worldMiniMap } from '../world/hud';
 import { WORLD_ISLANDS, worldIsland } from '../world/layout';
 import { plotsOn, plotStage, growthProgress } from '../world/farming';
 import { exchangeAvailability, tradeLines, marketDecorations, marketOpen } from '../world/market';
@@ -136,24 +136,41 @@ function resourcePanel(state: AppState): string {
   </section>`;
 }
 
-export function worldScreen(state: AppState, view: WorldViewState = defaultWorldView(), moving = false): string {
+// Fullscreen landscape view, opened from the Island tab. The whole world (scene, HUD, joystick and
+// management panels) lives inside one rotated-safe container so it works even when the device stays
+// in portrait and the orientation lock is unavailable.
+export function worldOverlayScreen(state: AppState, view: WorldViewState = defaultWorldView(), moving = false): string {
   const scene = worldScene(state, view, new Date(), moving);
   const island = worldIsland(state.world.currentIslandId);
-  return `${pageHeading('CONNECTED WORLD', island?.name ?? 'Your world', 'Walk between islands, gather materials and grow your world with habits.', button('Decorate', 'go-island', 'island', 'secondary'))}
-  ${hudOverlayMarkup(state)}
-  <section class="world-stage" aria-label="Connected island world">
-    ${worldHud(state)}
-    <div class="world-canvas-wrap" id="world-canvas-wrap">${scene.markup}${worldMiniMap(state)}</div>
-    <p class="world-status-line" role="status" id="world-status">${escapeHtml(scene.phase)} · ${escapeHtml(scene.weatherLabel)} · ${escapeHtml(island?.name ?? '')}</p>
-  </section>
-  ${resourcePanel(state)}
-  ${farmPanel(state)}
-  ${travelPanel(state)}
-  ${inventoryPanel(state)}
-  ${marketPanel(state)}
-  ${craftPanel(state)}
-  ${expeditionPanel(state)}
-  ${transformPanel(state)}`;
+  return `<div class="world-overlay" id="world-overlay" role="dialog" aria-modal="true" aria-label="Island world view">
+    <div class="world-overlay__rotate">
+      <div class="world-overlay__bar">
+        <span class="world-overlay__title">${icon('island', 18)}<strong>${escapeHtml(island?.name ?? 'Your world')}</strong><small>${escapeHtml(state.island.name)} · landscape view</small></span>
+        <button type="button" class="button button--secondary button--tiny" data-action="world-close">${icon('close', 16)}<span>Close</span></button>
+      </div>
+      <div class="world-overlay__body">
+        <div class="world-overlay__stage" id="world-canvas-wrap">
+          ${scene.markup}
+          ${worldMiniMap(state)}
+        </div>
+        ${worldHud(state, new Date())}
+      </div>
+      <details class="world-overlay__sheet">
+        <summary>${icon('grid', 16)}<span>Manage world</span></summary>
+        <div class="world-overlay__panels">
+          ${resourcePanel(state)}
+          ${farmPanel(state)}
+          ${travelPanel(state)}
+          ${inventoryPanel(state)}
+          ${marketPanel(state)}
+          ${craftPanel(state)}
+          ${expeditionPanel(state)}
+          ${transformPanel(state)}
+        </div>
+      </details>
+      <p class="world-status-line" role="status" id="world-status">${escapeHtml(scene.phase)} · ${escapeHtml(scene.weatherLabel)}</p>
+    </div>
+  </div>`;
 }
 
 // Purchase dialog shown once per barrier approach (Section 3): name, preview, purpose, price,
