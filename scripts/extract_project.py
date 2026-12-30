@@ -100,7 +100,7 @@ def extract(zip_path):
 
 if __name__ == '__main__':
     try:
-        extract(sys.argv[1] if len(sys.argv) > 1 else 'HabitIsland-Batch7.zip')
+        extract(sys.argv[1] if len(sys.argv) > 1 else 'HabitIsland-Batch8.zip')
     except (ValueError, OSError, zipfile.BadZipFile) as error:
         print(f'::error::{error}', file=sys.stderr)
         sys.exit(1)

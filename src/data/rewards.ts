@@ -148,10 +148,12 @@ export function sanitizeRewards(value: unknown): RewardState {
     ids.add(event.id); state = { ...state, xp: state.xp + xp, history: [...state.history, event] };
   }
   if (Array.isArray(value.ledger)) for (const raw of value.ledger) {
-    if (!isObject(raw) || typeof raw.id !== 'string' || !raw.id || !validDate(raw.date) || typeof raw.amount !== 'number' || !Number.isSafeInteger(raw.amount) || Math.abs(raw.amount) > LIMIT || (raw.kind !== 'completion' && raw.kind !== 'completion-reversal' && raw.kind !== 'daily-bonus' && raw.kind !== 'bonus-reversal' && raw.kind !== 'purchase' && raw.kind !== 'opening-balance')) continue;
+    if (!isObject(raw) || typeof raw.id !== 'string' || !raw.id || !validDate(raw.date) || typeof raw.amount !== 'number' || !Number.isSafeInteger(raw.amount) || Math.abs(raw.amount) > LIMIT || (raw.kind !== 'completion' && raw.kind !== 'completion-reversal' && raw.kind !== 'daily-bonus' && raw.kind !== 'bonus-reversal' && raw.kind !== 'purchase' && raw.kind !== 'opening-balance' && raw.kind !== 'world')) continue;
     if (raw.kind === 'purchase' && (raw.amount >= 0 || typeof raw.itemId !== 'string' || !raw.itemId || typeof raw.inventoryId !== 'string' || !raw.inventoryId)) continue;
     if (raw.kind === 'purchase' && shopItem(String(raw.itemId))?.unique && uniquePurchases.has(String(raw.itemId))) continue;
     if (raw.kind === 'opening-balance' && raw.amount <= 0) continue;
+    // Batch 12 world trade: a market sale or a market/forge purchase, always titled, never zero.
+    if (raw.kind === 'world' && (raw.amount === 0 || typeof raw.title !== 'string' || !raw.title.trim())) continue;
     if (raw.kind === 'daily-bonus' && state.dailyBonuses[raw.date]) continue;
     const reference = typeof raw.reverses === 'string' ? raw.reverses : undefined;
     if ((raw.kind === 'completion-reversal' || raw.kind === 'bonus-reversal') && (!reference || !state.ledger.some(item => item.id === reference) || state.ledger.some(item => item.reverses === reference) || raw.amount > 0)) continue;
@@ -172,7 +174,8 @@ export function sanitizeRewards(value: unknown): RewardState {
   }
   if (!state.history.length && typeof value.xp === 'number' && Number.isSafeInteger(value.xp) && value.xp > 0 && value.xp <= LIMIT) state = { ...state, xp: value.xp };
   const nonLedgerSpend = integer(value.nonLedgerSpend, 0);
-  return { ...state, nonLedgerSpend, coins: Math.max(0, state.coins - nonLedgerSpend) };
+  const testingCoinAdjustment = integer(value.testingCoinAdjustment, 0, -LIMIT, LIMIT);
+  return { ...state, nonLedgerSpend, testingCoinAdjustment, coins: Math.max(0, state.coins - nonLedgerSpend + testingCoinAdjustment) };
 }
 
 export function rewardXPForCompletion(state: AppState, completion: Completion): number { return activeAward(state.rewards.history, completion.id)?.xp ?? 0; }

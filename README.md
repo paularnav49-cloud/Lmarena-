@@ -1,50 +1,44 @@
-# HabitIsland — Batch 7 beta · 1.0.0-beta.3
+# HabitIsland — Batch 8 beta · 1.0.0-beta.4
 
-HabitIsland continues in the existing TypeScript + Vite + Capacitor Android project (`com.habitisland.app`). Batch 7 expands the island builder, shop and local schema while preserving habits, rewards, reminders, themes, stats, inventory, backups and offline behavior. No backend, account, ads, tracking, analytics, paid assets, remote API or real-money purchases.
+HabitIsland continues the existing TypeScript + Vite + Capacitor Android project (`com.habitisland.app`). This update builds on the six-island Batch 7 release and adds offline companions, local dynamic weather, day/night ambience, per-island upgrades, achievements and daily missions. Existing habit tracking, rewards, reminders, stats, shop and backups remain intact. No account, backend, analytics, ads, paid APIs or real-money purchases.
 
-## Batch 7 deliverables and workflows
+## Batch 8 project and workflows
 
-- Complete project archive: `HabitIsland-Batch7.zip`.
-- Standalone safe extraction workflow: `extract-project.yml`; also included in the archive at `.github/workflows/extract-project.yml`.
-- APK workflow inside the archive: `.github/workflows/build-apk.yml` (also supplied separately as `build-apk.yml`).
-- Beta build identity: `1.0.0-beta.3`, version code `5`, package `com.habitisland.app`, minimum Android 23, target/compile SDK 35.
-- Build workflow runs unit tests, ZIP extraction safety tests, production offline web build, Capacitor sync, Android debug APK assembly, package/signature verification and artifact upload.
+- Complete project ZIP: `HabitIsland-Batch8.zip`.
+- Standalone extraction workflow YAML: `extract-project.yml`; project copy at `.github/workflows/extract-project.yml`.
+- APK build workflow in the project ZIP: `.github/workflows/build-apk.yml`.
+- App identity: `com.habitisland.app`, version `1.0.0-beta.4`, version code 6, min Android 23, SDK 35.
+- Android signing: the build workflow uses the persistent keystore secret (or a still-available generator workflow artifact run ID during manual dispatch) and checks the resulting certificate fingerprint. Protect your keystore; never commit it.
 
-To use the workflows, upload the ZIP to a GitHub repository root, place the separate YAMLs in `.github/workflows/`, run **Extract HabitIsland project**, then **Build Android APK**. GitHub blocks the default Actions token from creating workflow files, which is why the extraction YAML is supplied separately. The APK is debug-signed, not Play Store signed.
+Upload the complete ZIP to repository root, install the standalone extraction YAML under `.github/workflows/extract-project.yml`, run **Extract HabitIsland project**, then run **Build signed HabitIsland APK**. Add signing material as repository Actions secrets for repeat builds; a downloaded one-time generator artifact is only a short-lived fallback. Download the APK from the build run's Artifact section.
 
-## Batch 7 changes
+## Batch 8 features
 
-- Six locally stored islands: free Starter, Forest (500), Desert (1,200), Snow (2,500), Volcanic (5,000) and Crystal (10,000) coins. Unlock confirmation and insufficient-balance guidance are shown; duplicate unlocks are blocked. Each world retains its own placements and display name when switching.
-- 26 new original SVG decorations, with Common/Rare/Epic/Legendary rarity, filter tabs, previews, centralized prices and legendary endgame items up to 15,000 coins. Prices are earned through habit rewards; there is no paywall. Island unlock spending is stored as an aggregate amount, not a new purchase/transaction history.
-- Six distinct, lightweight isometric terrain illustrations, layered depth-sorted decoration rendering, animated water shimmer, grid snapping, placement/move previews, occupied/reserved-tile collision checks and touch gestures for pinch zoom and pan; zoom buttons and mouse wheel are also supported.
-- Schema v5 adds unlocked island IDs, active island, names, per-island layouts and an aggregate island-spend counter. Existing v1–v4 local data and older JSON backups are migrated/validated with the existing progress and inventory preserved; unsupported/corrupt restore remains a safe no-op until confirmation.
+- Seven companions: Dog, Cat, Rabbit, Fox, Panda, Turtle and Baby dragon, priced from 200 to 8,000 earned coins. Purchase, inventory and per-island placement persist locally; companions idle gently, may be placed/removed and require no care.
+- Local automatic or manual biome-appropriate sunshine, rain, fog, snowfall and falling leaves; automatic or manual morning, afternoon, sunset and night with sky tint and stars.
+- Five upgrade levels on each island with centralized prices, extra decoration capacity and increasingly enhanced visual effects.
+- Claimable one-time achievements for completion milestones, streaks, island unlocks, coin balance, legendary decor and companions.
+- Three optional daily missions derived from check-ins, earned rewards and decoration placements. Local-calendar rollover is non-punitive; missed missions do not remove progress or rewards.
+- v6 data migration and JSON backup support for all new features, while preserving supported v1–v5 backups.
 
-## Existing features retained
+## Existing functionality retained
 
-Six routes, onboarding, habit create/edit/archive/restore/delete, daily/weekday/weekly/one-time schedules, reminders and opt-in notification permission, local reward economy, XP/coins/levels/daily bonus, existing decoration catalogue/inventory, statistics/history, themes, offline assets and local JSON backup Save As/export/restore. Local notification delivery remains device/Android-settings dependent.
+Six islands and the Batch 7 decor catalogue, habit creation/edit/archive/restore/delete, daily/weekday/weekly/one-time schedules, opt-in local reminders, XP/coins/levels/daily bonus, theme preferences, statistics/history, local/offline assets, local JSON export and validated restore. No new purchase history or transaction log was added for pets/upgrades.
 
-## Data safety and upgrade
+## Checks
 
-Local data stays on device in the existing storage keys. Restore replaces only after validation and explicit confirmation; it never merges. Export a JSON backup before uninstalling or clearing app storage. Debug-key continuity can vary between locally built APKs, so if Android refuses an in-place update, back up first, reinstall and restore.
-
-## Local checks
-
-Requires Node 22+, Java 21, Android SDK 35 / Build Tools 35.0.0 and Python 3.
+Automated tests run in this workspace: unit tests (`npm test`), Batch 8 browser interaction tests, and production build (`npm run build`). The complete Batch 4/5/7 browser regression suites and extraction suite are recorded separately and must be rerun on this delivered revision. Device-only Android checks are not claimed as passed; see `docs/BATCH8-TESTING.md`.
 
 ```sh
 npm ci
 npm test
-npm run test:extraction
+npm run test:browser:batch8
 npm run build
 npm run android:build
 ```
 
-Prices are defined in `src/data/islands.ts` and `src/data/shop.ts`. New SVG terrain/decor assets are generated by `scripts/generate_expansion_art.py` and require no network at runtime.
+Prices are centralized in `src/data/living.ts`, with island purchase prices in `src/data/islands.ts` and shop prices in `src/data/shop.ts`. All new ambient effects use local SVG/CSS with reduced-motion support.
 
-## Manual/device checklist
+## Manual checklist
 
-See `docs/BATCH7-TESTING.md`. Physical mid-range Android phone testing has not been completed by the project build environment; the checklist distinguishes automated tests from device-only checks.
-
-## License
-
-Project code and original SVG assets: MIT (`LICENSE`). Manrope: SIL Open Font License 1.1. Bundled third-party notices are in `public/assets/`.
+See `docs/BATCH8-TESTING.md` for migration, backup, island, pet, weather, upgrade, achievement, mission, offline and mid-range device checks.
