@@ -24,7 +24,9 @@ import { interactables, nearestInteractable } from '../src/world/interaction';
 import { worldAction, afterHabitCompletion } from '../src/world/actions';
 import { barrierEncounter, barrierPurchaseState, BARRIER_PROMPT_RADIUS } from '../src/world/barriers';
 import { batch11LegacySave } from './fixtures/batch11Legacy';
-import { worldScreen, cropPicker, barrierDialog } from '../src/features/world';
+import { worldOverlayScreen, cropPicker, barrierDialog } from '../src/features/world';
+import { islandScreen } from '../src/features/island';
+import { routeFromHash, routes } from '../src/app/router';
 import { worldHud } from '../src/world/hud';
 import { project, unproject, worldScene, defaultWorldView, BASE_SCALE } from '../src/world/render';
 
@@ -578,12 +580,29 @@ test('Batch12 26: runtime ticks are idempotent and fingerprintable', () => {
   assert.ok(worldFingerprint(again).length > 10);
 });
 
-test('Batch12 27: the world screen renders HUD, canvas, controls and panels without mock buttons', () => {
+test('Batch12 27: the immersive view is an overlay opened from the Island tab, not a seventh tab', () => {
+  assert.equal(routes.length, 6, 'the bottom navigation keeps its six Batch 11 tabs');
+  assert.equal(routes.includes('world' as never), false, 'no separate World tab');
+  assert.equal(routeFromHash('#world'), 'home', 'the old hash falls back safely');
+  const island = islandScreen(defaultState());
+  assert.match(island, /data-action="world-open"/, 'the Island tab offers View Island');
+  assert.match(island, /View Island/);
+  const overlay = worldOverlayScreen(unlocked('forest'), defaultWorldView());
+  assert.match(overlay, /id="world-overlay"/);
+  assert.match(overlay, /world-overlay__rotate/, 'landscape wrapper with portrait rotation fallback');
+  assert.match(overlay, /data-action="world-close"/);
+  assert.match(overlay, /id="world-canvas"/);
+  assert.match(overlay, /world-joystick/);
+  assert.match(overlay, /Manage world/);
+  assert.match(overlay, /world-interact/);
+  assert.doesNotMatch(overlay, /undefined/);
+});
+
+test('Batch12 27b: the world screen renders HUD, canvas, controls and panels without mock buttons', () => {
   let state = unlocked('desert', 'snow', 'volcanic', 'crystal'); state.rewards.coins = 2000;
   state = purchaseItem(state, 'pine', now, 'screen');
   state = purchaseIsland(state, 'forest');
-  const html = worldScreen(state, defaultWorldView());
-  assert.match(html, /CONNECTED WORLD/);
+  const html = worldOverlayScreen(state, defaultWorldView());
   assert.match(html, /world-canvas/);
   assert.match(html, /world-joystick/);
   assert.match(html, /world-interact/);

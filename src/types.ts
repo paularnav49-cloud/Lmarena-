@@ -1,4 +1,4 @@
-export type Route = 'home' | 'world' | 'island' | 'habits' | 'shop' | 'progress' | 'settings';
+export type Route = 'home' | 'island' | 'habits' | 'shop' | 'progress' | 'settings';
 export type BuiltinHabitIcon = 'water' | 'book' | 'walk' | 'leaf' | 'sun' | 'heart';
 export type HabitIcon = string;
 export type ThemeMotion = 'gentle' | 'reduced';
