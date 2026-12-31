@@ -1,0 +1,200 @@
+import * as THREE from 'three';
+import type { Quality } from './quality';
+
+// Batch 16 section A3: a real ocean. Four layered wave trains displace the surface in the vertex
+// shader, the normals are analytic, and the fragment shader adds shallow turquoise water near the
+// shore, deep blue-teal further out, golden sun glitter aligned with the fixed sun, sky fresnel and
+// shoreline foam. One draw call, no CPU vertex work per frame, no textures to download.
+
+export interface OceanIsland { x: number; z: number; r: number }
+
+export interface OceanOptions {
+  quality: Quality;
+  islands: OceanIsland[];
+  sunDirection: { x: number; y: number; z: number };
+  /** Sea level in world units. */
+  level: number;
+}
+
+export interface OceanRig {
+  mesh: THREE.Mesh;
+  update(elapsed: number): void;
+  dispose(): void;
+}
+
+const SEGMENTS: Record<Quality, number> = { low: 64, medium: 112, high: 160 };
+const MAX_ISLANDS = 12;
+
+const vertexShader = /* glsl */ `
+  uniform float uTime;
+  uniform float uAmplitude;
+
+  varying vec3 vWorld;
+  varying vec3 vNormal;
+  varying float vCrest;
+
+  // One directional wave train. Returns height and feeds its derivative into the normal.
+  float wave(vec2 p, vec2 dir, float wavelength, float speed, float amp, inout vec2 slope) {
+    float k = 6.2831853 / wavelength;
+    float phase = dot(p, dir) * k + uTime * speed * k;
+    slope += dir * (amp * k * cos(phase));
+    return sin(phase) * amp;
+  }
+
+  void main() {
+    vec3 pos = position;
+    vec2 p = pos.xz;
+    vec2 slope = vec2(0.0);
+
+    float h = 0.0;
+    h += wave(p, normalize(vec2(1.0, 0.35)), 46.0, 0.55, 0.16, slope);
+    h += wave(p, normalize(vec2(-0.55, 1.0)), 27.0, 0.72, 0.10, slope);
+    h += wave(p, normalize(vec2(0.8, -0.9)), 15.0, 0.95, 0.055, slope);
+    h += wave(p, normalize(vec2(-1.0, -0.25)), 8.5, 1.25, 0.028, slope);
+
+    pos.y += h * uAmplitude;
+    vCrest = h;
+
+    // Analytic normal from the summed slopes, in world space (the plane is rotated flat).
+    vNormal = normalize(vec3(-slope.x, 1.0, -slope.y));
+
+    vec4 world = modelMatrix * vec4(pos, 1.0);
+    vWorld = world.xyz;
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`;
+
+const fragmentShader = /* glsl */ `
+  precision highp float;
+
+  uniform float uTime;
+  uniform vec3 uSunDir;
+  uniform vec3 uShallow;
+  uniform vec3 uMid;
+  uniform vec3 uDeep;
+  uniform vec3 uSky;
+  uniform vec3 uHorizon;
+  uniform vec3 uFoam;
+  uniform vec3 uSunColor;
+  uniform vec3 uIsland[${MAX_ISLANDS}];
+  uniform int uIslandCount;
+
+  varying vec3 vWorld;
+  varying vec3 vNormal;
+  varying float vCrest;
+
+  float hash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+  }
+
+  // Distance from the nearest island edge, in metres. Negative is land.
+  float shoreDistance(vec2 p) {
+    float best = 1.0e5;
+    for (int i = 0; i < ${MAX_ISLANDS}; i++) {
+      if (i >= uIslandCount) break;
+      vec3 island = uIsland[i];
+      best = min(best, length(p - island.xy) - island.z);
+    }
+    return best;
+  }
+
+  void main() {
+    vec2 p = vWorld.xz;
+    vec3 normal = normalize(vNormal);
+    vec3 viewDir = normalize(cameraPosition - vWorld);
+    float d = shoreDistance(p);
+
+    // ---- depth colour: turquoise shallows, teal shelf, deep blue open water
+    float shallow = 1.0 - smoothstep(0.0, 26.0, d);
+    float shelf = 1.0 - smoothstep(18.0, 70.0, d);
+    vec3 water = mix(uDeep, uMid, shelf);
+    water = mix(water, uShallow, pow(shallow, 1.35));
+
+    // ---- fine surface ripples (two scales of animated normal perturbation)
+    float rippleA = sin(p.x * 1.7 + uTime * 1.9) * cos(p.y * 1.3 - uTime * 1.45);
+    float rippleB = sin((p.x + p.y) * 3.4 - uTime * 2.7);
+    normal = normalize(normal + vec3(rippleA * 0.045, 0.0, rippleB * 0.035));
+
+    // ---- fresnel: more sky at grazing angles, more water colour looking down
+    float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 3.2);
+    vec3 skyTint = mix(uHorizon, uSky, clamp(viewDir.y * 1.6, 0.0, 1.0));
+    water = mix(water, skyTint, fresnel * 0.55);
+
+    // ---- sun glitter: one golden band aligned with the fixed sun, broken up by noise
+    vec3 reflected = reflect(-uSunDir, normal);
+    float spec = pow(max(dot(reflected, viewDir), 0.0), 120.0);
+    float sparkle = 0.55 + 0.45 * hash(floor(p * 2.2) + floor(uTime * 1.6));
+    float glint = spec * (0.6 + 1.8 * sparkle);
+    water += uSunColor * glint;
+
+    // ---- foam: a breathing ring at the shoreline, strongest against the coast
+    float foamBand = 1.0 - smoothstep(0.2, 3.4, d);
+    float foamNoise = 0.55 + 0.45 * sin(p.x * 2.3 + uTime * 1.1) * cos(p.y * 1.9 - uTime * 0.9);
+    float foam = clamp(foamBand * foamNoise + foamBand * 0.35, 0.0, 1.0);
+    foam += (1.0 - smoothstep(3.4, 6.5, d)) * 0.16 * (0.5 + 0.5 * sin(uTime * 0.9 + p.x * 0.4));
+    water = mix(water, uFoam, clamp(foam, 0.0, 0.95));
+
+    // ---- atmospheric fade into the warm horizon, independent of the scene fog
+    float viewDistance = length(cameraPosition - vWorld);
+    float haze = smoothstep(110.0, 320.0, viewDistance);
+    water = mix(water, uHorizon, haze * 0.85);
+
+    // Gentle specular sheen on crests, so the waves read even without the sun glint.
+    water += vec3(0.03, 0.05, 0.06) * clamp(vCrest * 2.4, 0.0, 1.0);
+
+    // Manual ACES-style shoulder plus sRGB transfer. ShaderMaterial does not receive the renderer's
+    // tone-mapping chunks, so the ocean applies the same look itself and stays consistent.
+    vec3 x = max(vec3(0.0), water * 1.06);
+    vec3 mapped = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+    gl_FragColor = vec4(pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
+  }
+`;
+
+export function createOcean(options: OceanOptions): OceanRig {
+  const segments = SEGMENTS[options.quality] ?? SEGMENTS.medium;
+  const geometry = new THREE.PlaneGeometry(620, 620, segments, segments);
+  geometry.rotateX(-Math.PI / 2);
+
+  const islands = options.islands.slice(0, MAX_ISLANDS);
+  const packed = Array.from({ length: MAX_ISLANDS }, (_, index) => {
+    const island = islands[index];
+    return island ? new THREE.Vector3(island.x, island.z, island.r) : new THREE.Vector3(0, 0, 0);
+  });
+
+  const material = new THREE.ShaderMaterial({
+    vertexShader,
+    fragmentShader,
+    uniforms: {
+      uTime: { value: 0 },
+      uAmplitude: { value: options.quality === 'low' ? 0.75 : 1 },
+      uSunDir: { value: new THREE.Vector3(options.sunDirection.x, options.sunDirection.y, options.sunDirection.z).normalize() },
+      uSunColor: { value: new THREE.Color(0xffd9a0) },
+      uShallow: { value: new THREE.Color(0x63d6c6) },
+      uMid: { value: new THREE.Color(0x1e7fa8) },
+      uDeep: { value: new THREE.Color(0x0d3f6b) },
+      uSky: { value: new THREE.Color(0x6fb0e0) },
+      uHorizon: { value: new THREE.Color(0xe9e0cd) },
+      uFoam: { value: new THREE.Color(0xf3f6f2) },
+      uIsland: { value: packed },
+      uIslandCount: { value: islands.length }
+    },
+    side: THREE.FrontSide
+  });
+
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.name = 'ocean';
+  mesh.position.y = options.level;
+  mesh.receiveShadow = false;
+  mesh.frustumCulled = false;
+
+  return {
+    mesh,
+    update(elapsed: number): void {
+      material.uniforms.uTime.value = elapsed;
+    },
+    dispose(): void {
+      geometry.dispose();
+      material.dispose();
+    }
+  };
+}

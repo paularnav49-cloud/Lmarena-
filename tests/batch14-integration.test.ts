@@ -85,8 +85,10 @@ test('the game still has a single island screen and habit tracking is untouched'
 
 test('the character keeps its 3D rig, satin material and jump poses', () => {
   const player = source('src/features/player.ts');
-  assert.match(player, /jointGeo/);
-  assert.match(player, /knuckleGeo/);
+  // Batch 16 §B: limbs are merged geometry with overlapping joint balls rather than loose capsule
+  // primitives, so the old helper names are gone but the connection guarantee is stronger.
+  assert.match(player, /mergeParts/);
+  assert.match(player, /SphereGeometry\(0\.075/, 'shoulder ball joins torso and arm');
   assert.match(player, /airborne/);
   assert.match(player, /landing/);
   const roughness = Number(/roughness:\s*([\d.]+)/.exec(player)?.[1] ?? 1);

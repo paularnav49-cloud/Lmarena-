@@ -291,12 +291,12 @@ test('a jump press is buffered for 120 ms and coyote time is 80 ms', () => {
   const queued = requestJumpInput(grounded, 1_000);
   const first = consumeJump(queued, createJump(), 1_010, true);
   assert.equal(first.jumped, true);
-  assert.equal(first.input.requestedAt, 0, 'the press is consumed once');
+  assert.equal(first.input.requestedAt, -Infinity, 'the press is consumed once');
   assert.equal(consumeJump(first.input, first.jump, 1_020, false).jumped, false, 'no double jump');
 
   const late = consumeJump(requestJumpInput(grounded, 1_000), createJump(), 1_000 + JUMP_BUFFER_MS + 1, true);
   assert.equal(late.jumped, false, 'an expired press is dropped');
-  assert.equal(late.input.requestedAt, 0);
+  assert.equal(late.input.requestedAt, -Infinity);
 
   // Pressing just after stepping off a ledge is accepted, pressing later is not.
   const leftGround = { requestedAt: 1_000, lastGroundedAt: 950 };

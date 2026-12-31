@@ -57,7 +57,9 @@ test('the body is a bright cyan-blue with a smooth physical material, not a flat
       assert.equal(object.castShadow, true, 'every part casts a shadow');
     }
   });
-  assert.ok(meshes >= 12, 'a rounded humanoid, not a single box');
+  // Batch 16 merges each limb into one geometry (joint ball + segment + hand/foot), so the rig is
+  // deliberately fewer meshes than before: 9 body meshes instead of 30 capsules, still humanoid.
+  assert.ok(meshes >= 9, `a connected humanoid built from merged limbs (${meshes} meshes)`);
   rig.dispose();
 });
 

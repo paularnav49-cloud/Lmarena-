@@ -1,6 +1,6 @@
 {
   "name": "habitisland",
-  "version": "1.0.0-beta.8",
+  "version": "1.0.0-beta.9",
   "private": true,
   "description": "Grow your habits. Build your world. An offline-first Android habit management app.",
   "type": "module",

@@ -419,6 +419,31 @@ export function texture(kind: TextureKind, size = 256, repeat = 1): THREE.Textur
   }
 }
 
+/** Bump maps: the same procedural painting, reinterpreted as height, cached separately. */
+const bumpCache = new Map<string, THREE.Texture>();
+
+export function bumpTexture(kind: TextureKind, size = 256, repeat = 1): THREE.Texture | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const key = `${kind}-${size}-${repeat}`;
+  const hit = bumpCache.get(key);
+  if (hit) return hit;
+  try {
+    const canvas = paint(kind, size, textureSeeds()[kind]);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeat, repeat);
+    // Height data must not be colour-managed.
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.anisotropy = 2;
+    tex.needsUpdate = true;
+    bumpCache.set(key, tex);
+    return tex;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * A textured standard material. When canvas is unavailable (tests, very old webviews) it simply
  * falls back to the flat colour, so gameplay never depends on the texture path.
@@ -435,6 +460,8 @@ export function surfaceMaterial(options: {
   transparent?: boolean;
   opacity?: number;
   envMapIntensity?: number;
+  /** Height-style shading strength. 0 disables the extra texture lookup. */
+  bump?: number;
 }): THREE.MeshStandardMaterial {
   const map = texture(options.kind, options.size ?? 256, options.repeat ?? 1);
   const material = new THREE.MeshStandardMaterial({
@@ -450,12 +477,18 @@ export function surfaceMaterial(options: {
   });
   // The map darkens the colour; lifting the base colour keeps the intended palette.
   if (map) material.color.multiplyScalar(1.18);
+  if (options.bump) {
+    material.bumpMap = bumpTexture(options.kind, options.size ?? 256, options.repeat ?? 1) ?? null;
+    material.bumpScale = options.bump;
+  }
   return material;
 }
 
 export function disposeTextures(): void {
   cache.forEach(tex => tex.dispose());
   cache.clear();
+  bumpCache.forEach(tex => tex.dispose());
+  bumpCache.clear();
 }
 
 export function textureCacheSize(): number {

@@ -274,3 +274,14 @@ body.island-viewer-open{overflow:hidden}.island-viewer-open .app-header,.island-
   .game-work__body{gap:8px}
   .work-card__hint{display:none}
 }
+
+/* --------------------------------------------------- Batch 16: jump control must actually receive taps */
+/* The look layer covers the right side of the screen; on short landscape viewports its band used to
+   sit on top of the Jump button, so taps were swallowed by the camera drag surface. Controls are now
+   painted above it, and the look band stops short of the bottom control strip. */
+.game-look{z-index:0;bottom:26%}
+.game-jump,.game-inventory-toggle,.game-work-toggle,.game-help,.game-camera-reset,.game-exit,.game-quality{position:absolute;z-index:8}
+.game-jump{width:68px;height:68px;touch-action:manipulation;-webkit-tap-highlight-color:transparent;border-width:2px;background:radial-gradient(circle at 32% 28%,#2f6f97,#0f2740)}
+.game-jump span{text-shadow:0 2px 6px #0009}
+.game-jump:active,.game-jump.is-pressed{transform:scale(.94);background:radial-gradient(circle at 32% 28%,#3f8dbb,#123a5c);border-color:#ffe3a8}
+@media (max-height:380px){.game-jump{width:60px;height:60px}.game-look{bottom:32%}}

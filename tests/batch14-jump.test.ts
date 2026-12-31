@@ -77,14 +77,17 @@ test('height never goes below the ground, even on a very long frame', () => {
 
 test('the game loop wires the jump to one button, ground tracking and the animation', () => {
   const game = source('src/features/game3d.ts');
-  assert.match(game, /from '\.\/jump'/);
-  // Batch 15 §10: the button only queues a press (120 ms buffer / 80 ms coyote) and the loop is the
-  // single writer that turns it into a jump, so being airborne still refuses a second jump.
-  assert.match(game, /jumpInput=requestJumpInput\(jumpInput,performance\.now\(\)\)/, 'one button queues one press');
-  assert.match(game, /consumeJump\(jumpInput,jumpState,jumpNow,!jumpState\.airborne\)/, 'the loop is the only writer');
-  assert.match(game, /stepJump\(jumpState,\s*dt\)/, 'physics advances once per frame');
-  assert.match(game, /worldHeight\(jumpState,\s*groundY\)/, 'the character is placed on the surface under it');
+  // Batch 16 §C: the vertical controller owns the whole path (buffer, coyote, gravity, height), and
+  // the button only queues a press. The loop is still the single writer of the player height.
+  assert.match(game, /from '\.\/controller'/);
+  assert.match(game, /const stepped=stepVertical\(vertical,performance\.now\(\),dt,groundY\)/, 'the loop advances the controller once per frame');
+  assert.match(game, /vertical=stepped\.vertical/, 'the controller result is written back');
+  assert.match(game, /bindJumpButton\(jumpButton/, 'the on-screen button is bound directly');
   assert.match(game, /airborne:\s*jumpState\.airborne/, 'the animation knows it is in the air');
+  const controller = source('src/features/controller.ts');
+  assert.match(controller, /consumeJump/, 'the controller consumes the queued press');
+  assert.match(controller, /stepJump/, 'gravity is integrated by the controller');
+  assert.match(controller, /worldHeight/, 'the feet height comes from physics plus the ground');
   assert.doesNotMatch(game, /verticalVelocity/, 'the old free-fall integrator is gone');
   const hud = source('src/features/island.ts');
   assert.match(hud, /class="game-jump" data-game-action="jump"/, 'the HUD exposes one Jump button');

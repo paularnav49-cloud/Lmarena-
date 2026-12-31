@@ -2,8 +2,12 @@ import * as THREE from 'three';
 import type { Quality } from './quality';
 import { texture } from './textures';
 
-// Batch 13 sections 6 and 7: the player is a rounded cyan humanoid built from primitives, posed by a
-// small procedural animation state machine. No imported rig, no sprite, no textures.
+// Batch 16 section B: the character is a connected humanoid, not a stack of capsules.
+//
+// Every limb is built from two merged meshes (upper segment + joint, lower segment + end), and each
+// joint sphere is sized so it overlaps both neighbouring segments. Because the overlap is geometric
+// and authored once, no pose can open a gap: elbows, knees, shoulders and hips stay sealed while the
+// rig animates.
 
 export const PLAYER_SPEC = {
   height: 1.8,
@@ -23,10 +27,10 @@ export const PLAYER_SPEC = {
   radius: 0.3
 } as const;
 
-const SEGMENTS: Record<Quality, { radial: number; capsule: number }> = {
-  low: { radial: 10, capsule: 6 },
-  medium: { radial: 16, capsule: 10 },
-  high: { radial: 24, capsule: 14 }
+const SEGMENTS: Record<Quality, { radial: number; capsule: number; sphere: number }> = {
+  low: { radial: 10, capsule: 5, sphere: 10 },
+  medium: { radial: 16, capsule: 9, sphere: 14 },
+  high: { radial: 24, capsule: 12, sphere: 20 }
 };
 
 export interface PlayerRig {
@@ -35,7 +39,6 @@ export interface PlayerRig {
   body: THREE.Group;
   torso: THREE.Mesh;
   head: THREE.Mesh;
-  neck: THREE.Mesh;
   armL: THREE.Group;
   armR: THREE.Group;
   elbowL: THREE.Group;
@@ -49,9 +52,51 @@ export interface PlayerRig {
   dispose(): void;
 }
 
+/** Merge a list of {geometry, matrix} pairs into one non-indexed BufferGeometry. */
+function mergeParts(parts: { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[]): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const scratch = new THREE.Vector3();
+  const normalMatrix = new THREE.Matrix3();
+  for (const part of parts) {
+    const geometry = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry.clone();
+    geometry.applyMatrix4(part.matrix);
+    normalMatrix.getNormalMatrix(part.matrix);
+    const position = geometry.attributes.position as THREE.BufferAttribute;
+    const normal = geometry.attributes.normal as THREE.BufferAttribute | undefined;
+    const uv = geometry.attributes.uv as THREE.BufferAttribute | undefined;
+    for (let i = 0; i < position.count; i += 1) {
+      positions.push(position.getX(i), position.getY(i), position.getZ(i));
+      if (normal) {
+        scratch.set(normal.getX(i), normal.getY(i), normal.getZ(i)).applyMatrix3(normalMatrix).normalize();
+        normals.push(scratch.x, scratch.y, scratch.z);
+      } else {
+        normals.push(0, 1, 0);
+      }
+      if (uv) uvs.push(uv.getX(i), uv.getY(i));
+      else uvs.push(0, 0);
+    }
+    geometry.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+const offset = (x: number, y: number, z = 0): THREE.Matrix4 => new THREE.Matrix4().makeTranslation(x, y, z);
+const scaled = (x: number, y: number, z: number, translate?: THREE.Matrix4): THREE.Matrix4 => {
+  const matrix = new THREE.Matrix4().makeScale(x, y, z);
+  return translate ? translate.multiply(matrix) : matrix;
+};
+
 /**
- * Height budget: foot sole 0.00 → hip 0.90 (0.90 legs) → shoulder 1.44 → head base 1.55 → head top
- * 1.80 (0.25 head). Arms hang 0.70 from the shoulder, so the fingertips reach 0.74.
+ * Height budget: soles 0.00 → hip 0.90 (0.90 legs) → shoulder 1.44 → head base 1.55 → head top 1.80.
+ * Arms hang 0.70 from the shoulder, so the fingertips reach 0.74.
  */
 export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
   const segments = SEGMENTS[quality] ?? SEGMENTS.medium;
@@ -60,30 +105,20 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
     color: PLAYER_SPEC.color,
     roughness: 0.6,
     metalness: 0.02,
-    // Reduced gloss: a soft satin highlight instead of a plastic mannequin.
+    // Satin, not plastic: a soft sheen and a low clearcoat read as moulded resin in sunlight.
     clearcoat: 0.12,
-    clearcoatRoughness: 0.42,
-    envMapIntensity: 0.9,
-    bumpMap: texture('grain', 128, 4) ?? null,
-    bumpScale: 0.0045
+    clearcoatRoughness: 0.45,
+    sheen: 0.35,
+    sheenRoughness: 0.6,
+    sheenColor: new THREE.Color(0xbfe6ff),
+    envMapIntensity: 0.95,
+    bumpMap: texture('grain', 256, 6) ?? null,
+    bumpScale: 0.006
   });
-  geometries.push(
-    new THREE.CapsuleGeometry(0.175, 0.25, segments.capsule, segments.radial),
-    new THREE.SphereGeometry(0.081, segments.radial, segments.radial - 2),
-    new THREE.CapsuleGeometry(0.062, 0.196, segments.capsule, segments.radial),
-    new THREE.CapsuleGeometry(0.054, 0.192, segments.capsule, segments.radial),
-    new THREE.CapsuleGeometry(0.088, 0.274, segments.capsule, segments.radial),
-    new THREE.CapsuleGeometry(0.068, 0.254, segments.capsule, segments.radial),
-    new THREE.SphereGeometry(0.12, segments.radial * 2, segments.radial),
-    new THREE.SphereGeometry(0.062, segments.radial, segments.radial - 2),
-    new THREE.CylinderGeometry(0.052, 0.06, 0.12, segments.radial),
-    new THREE.CapsuleGeometry(0.085, 0.0, 3, segments.radial),
-    new THREE.SphereGeometry(0.04, segments.radial, segments.radial - 2)
-  );
-  const [torsoGeo, jointGeo, upperArmGeo, forearmGeo, thighGeo, shinGeo, headGeo, handGeo, neckGeo, footGeo, knuckleGeo] = geometries;
 
-  const mesh = (geometry: THREE.BufferGeometry): THREE.Mesh => {
+  const mesh = (geometry: THREE.BufferGeometry, name: string): THREE.Mesh => {
     const part = new THREE.Mesh(geometry, material);
+    part.name = name;
     part.castShadow = true;
     part.receiveShadow = true;
     return part;
@@ -98,77 +133,128 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
   body.name = 'player-body';
   tilt.add(body);
 
-  // Torso: 0.35 m deep, 0.55 m across the shoulders, from the hips to the shoulder line.
-  const torso = mesh(torsoGeo);
-  torso.scale.set(PLAYER_SPEC.shoulderWidth / 0.35, 1, 1);
+  /* ---------------------------------------------------------------- torso, pelvis, neck */
+  // The neck is merged into the torso mesh (no separate cap that could float), so the rig no longer
+  // carries an empty placeholder mesh.
+  // Authored around the torso's own pivot at y = 1.20, so `posePlayer` can keep scaling it.
+  const torsoParts: { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = [
+    // Chest: 0.55 m across the shoulders, 0.35 m deep, hips to shoulder line.
+    { geometry: new THREE.CapsuleGeometry(0.175, 0.25, segments.capsule, segments.radial), matrix: scaled(PLAYER_SPEC.shoulderWidth / 0.35, 1, 1) },
+    // Upper chest broadens the silhouette into real shoulders.
+    { geometry: new THREE.SphereGeometry(0.15, segments.radial * 2, segments.sphere), matrix: scaled(1.35, 0.85, 1.05, offset(0, 0.19)) },
+    // Pelvis: continuous with the chest, overlapping the hip joints.
+    { geometry: new THREE.SphereGeometry(0.15, segments.radial * 2, segments.sphere), matrix: scaled(1.3, 0.78, 1.0, offset(0, -0.26)) },
+    // Neck stump, sealed into the chest and into the head.
+    { geometry: new THREE.CylinderGeometry(0.055, 0.062, 0.16, segments.radial), matrix: offset(0, 0.3) }
+  ];
+  const torsoGeo = mergeParts(torsoParts);
+  torsoParts.forEach(part => part.geometry.dispose());
+  geometries.push(torsoGeo);
+  const torso = mesh(torsoGeo, 'player-torso');
   torso.position.y = PLAYER_SPEC.hipHeight + 0.3;
   body.add(torso);
 
-  const neck = mesh(neckGeo);
-  neck.position.y = PLAYER_SPEC.shoulderHeight + 0.06;
-  body.add(neck);
-
-  const head = mesh(headGeo);
-  head.scale.set(PLAYER_SPEC.headWidth / 0.24, PLAYER_SPEC.headHeight / 0.24, PLAYER_SPEC.headDepth / 0.24);
+  /* ---------------------------------------------------------------- head */
+  const headParts: { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = [
+    { geometry: new THREE.SphereGeometry(0.12, segments.radial * 2, segments.sphere), matrix: scaled(PLAYER_SPEC.headWidth / 0.24, PLAYER_SPEC.headHeight / 0.24, PLAYER_SPEC.headDepth / 0.24) },
+    // Crown / hair cap, flattened so the top stays exactly at 1.80 m.
+    { geometry: new THREE.SphereGeometry(0.085, segments.radial, segments.sphere - 4), matrix: scaled(1, 0.55, 1, offset(0, 0.075)) },
+    // Brow ridge and nose: a readable face from the third-person camera.
+    { geometry: new THREE.SphereGeometry(0.055, segments.radial, segments.sphere - 6), matrix: scaled(1.25, 0.5, 0.8, offset(0, 0.035, 0.085)) },
+    { geometry: new THREE.SphereGeometry(0.028, segments.radial, segments.sphere - 8), matrix: scaled(0.9, 1.1, 1.4, offset(0, -0.012, 0.115)) },
+    // Ears.
+    { geometry: new THREE.SphereGeometry(0.03, segments.radial, segments.sphere - 8), matrix: scaled(0.6, 1.1, 0.8, offset(0.1, -0.005, -0.01)) },
+    { geometry: new THREE.SphereGeometry(0.03, segments.radial, segments.sphere - 8), matrix: scaled(0.6, 1.1, 0.8, offset(-0.1, -0.005, -0.01)) }
+  ];
+  const headGeo = mergeParts(headParts);
+  headParts.forEach(part => part.geometry.dispose());
+  geometries.push(headGeo);
+  const head = mesh(headGeo, 'player-head');
   head.position.y = PLAYER_SPEC.headCenter;
   body.add(head);
 
+
+  /* ---------------------------------------------------------------- arms */
   const shoulderX = PLAYER_SPEC.shoulderWidth / 2 - 0.075;
-  const joint = (radius: number): THREE.Mesh => { const cap = mesh(jointGeo); cap.scale.setScalar(radius / 0.081); return cap; };
   const arm = (sign: 1 | -1): { shoulder: THREE.Group; elbow: THREE.Group } => {
     const shoulder = new THREE.Group();
+    shoulder.name = sign > 0 ? 'player-shoulder-l' : 'player-shoulder-r';
     shoulder.position.set(sign * shoulderX, PLAYER_SPEC.shoulderHeight, 0);
     body.add(shoulder);
-    shoulder.add(joint(0.075));
-    const upper = mesh(upperArmGeo);
-    upper.position.y = -0.16;
-    shoulder.add(upper);
+
+    // Upper segment: shoulder ball + upper arm, overlapping the torso and the elbow.
+    const upperParts: { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = [
+      { geometry: new THREE.SphereGeometry(0.075, segments.radial, segments.sphere - 2), matrix: new THREE.Matrix4() },
+      { geometry: new THREE.CapsuleGeometry(0.062, 0.196, segments.capsule, segments.radial), matrix: offset(0, -0.16) },
+      // Deltoid blend so the arm meets the chest without a seam.
+      { geometry: new THREE.SphereGeometry(0.068, segments.radial, segments.sphere - 4), matrix: scaled(1.05, 1.25, 1.05, offset(0, -0.06)) }
+    ];
+    const upperGeo = mergeParts(upperParts);
+    upperParts.forEach(part => part.geometry.dispose());
+    geometries.push(upperGeo);
+    shoulder.add(mesh(upperGeo, 'player-upper-arm'));
+
     const elbow = new THREE.Group();
+    elbow.name = sign > 0 ? 'player-elbow-l' : 'player-elbow-r';
     elbow.position.y = -0.32;
     shoulder.add(elbow);
-    const forearm = mesh(forearmGeo);
-    forearm.position.y = -0.15;
-    elbow.add(forearm);
-    const wrist = joint(0.05);
-    wrist.position.y = -0.28;
-    elbow.add(wrist);
-    const hand = mesh(handGeo);
-    hand.scale.set(0.66, 1.0, 0.48);
-    hand.position.y = -0.29;
-    elbow.add(hand);
-    const thumb = mesh(knuckleGeo);
-    thumb.position.set(sign * 0.045, -0.27, 0.03);
-    elbow.add(thumb);
+
+    // Lower segment: elbow ball + forearm + wrist + hand + thumb, all one mesh.
+    const lowerParts: { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = [
+      { geometry: new THREE.SphereGeometry(0.062, segments.radial, segments.sphere - 2), matrix: new THREE.Matrix4() },
+      { geometry: new THREE.CapsuleGeometry(0.054, 0.192, segments.capsule, segments.radial), matrix: offset(0, -0.15) },
+      { geometry: new THREE.SphereGeometry(0.05, segments.radial, segments.sphere - 4), matrix: offset(0, -0.285) },
+      // Palm: flattened, wider than the wrist.
+      { geometry: new THREE.SphereGeometry(0.055, segments.radial, segments.sphere - 4), matrix: scaled(0.92, 1.25, 0.55, offset(0, -0.335)) },
+      // Thumb and finger ridge give the hand a readable silhouette.
+      { geometry: new THREE.CapsuleGeometry(0.018, 0.05, 3, segments.radial - 2), matrix: scaled(1, 1, 1, offset(sign * 0.045, -0.33, 0.028)) },
+      { geometry: new THREE.CapsuleGeometry(0.022, 0.055, 3, segments.radial - 2), matrix: scaled(0.9, 1, 1.1, offset(0, -0.385, 0.012)) }
+    ];
+    const lowerGeo = mergeParts(lowerParts);
+    lowerParts.forEach(part => part.geometry.dispose());
+    geometries.push(lowerGeo);
+    elbow.add(mesh(lowerGeo, 'player-forearm'));
     return { shoulder, elbow };
   };
   const left = arm(1);
   const right = arm(-1);
 
+  /* ---------------------------------------------------------------- legs */
   const leg = (sign: 1 | -1): { hip: THREE.Group; knee: THREE.Group } => {
     const hip = new THREE.Group();
+    hip.name = sign > 0 ? 'player-hip-l' : 'player-hip-r';
     hip.position.set(sign * 0.105, PLAYER_SPEC.hipHeight, 0);
     body.add(hip);
-    hip.add(joint(0.082));
-    const thigh = mesh(thighGeo);
-    thigh.position.y = -0.225;
-    hip.add(thigh);
+
+    // Upper leg: hip ball + thigh, overlapping the pelvis above and the knee below.
+    const upperParts: { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = [
+      { geometry: new THREE.SphereGeometry(0.086, segments.radial, segments.sphere - 2), matrix: new THREE.Matrix4() },
+      { geometry: new THREE.CapsuleGeometry(0.088, 0.274, segments.capsule, segments.radial), matrix: offset(0, -0.225) },
+      { geometry: new THREE.SphereGeometry(0.09, segments.radial, segments.sphere - 4), matrix: scaled(1.02, 1.1, 1.02, offset(0, -0.05)) }
+    ];
+    const upperGeo = mergeParts(upperParts);
+    upperParts.forEach(part => part.geometry.dispose());
+    geometries.push(upperGeo);
+    hip.add(mesh(upperGeo, 'player-thigh'));
+
     const knee = new THREE.Group();
+    knee.name = sign > 0 ? 'player-knee-l' : 'player-knee-r';
     knee.position.y = -0.45;
     hip.add(knee);
-    const shin = mesh(shinGeo);
-    shin.position.y = -0.195;
-    knee.add(shin);
-    const foot = mesh(footGeo);
-    foot.scale.set(1.0, 0.5, 1.8);
-    foot.position.set(0, -0.405, 0.055);
-    knee.add(foot);
-    const ankle = joint(0.058);
-    ankle.position.set(0, -0.375, 0);
-    knee.add(ankle);
-    const toe = mesh(knuckleGeo);
-    toe.scale.set(0.85, 0.55, 1.15);
-    toe.position.set(0, -0.418, 0.2);
-    knee.add(toe);
+
+    // Lower leg: knee ball + shin + ankle + foot + toe. The sole lands exactly on y = 0.
+    const lowerParts: { geometry: THREE.BufferGeometry; matrix: THREE.Matrix4 }[] = [
+      { geometry: new THREE.SphereGeometry(0.072, segments.radial, segments.sphere - 2), matrix: new THREE.Matrix4() },
+      { geometry: new THREE.CapsuleGeometry(0.068, 0.254, segments.capsule, segments.radial), matrix: offset(0, -0.195) },
+      { geometry: new THREE.SphereGeometry(0.062, segments.radial, segments.sphere - 4), matrix: offset(0, -0.355) },
+      // Boot: 0.26 m long, 0.11 m wide, flat sole.
+      { geometry: new THREE.BoxGeometry(0.11, 0.07, 0.24), matrix: scaled(1, 1, 1, offset(0, -0.415, 0.045)) },
+      { geometry: new THREE.SphereGeometry(0.05, segments.radial, segments.sphere - 4), matrix: scaled(1.05, 0.9, 1.2, offset(0, -0.405, 0.16)) }
+    ];
+    const lowerGeo = mergeParts(lowerParts);
+    lowerParts.forEach(part => part.geometry.dispose());
+    geometries.push(lowerGeo);
+    knee.add(mesh(lowerGeo, 'player-shin'));
     return { hip, knee };
   };
   const legLeft = leg(1);
@@ -188,7 +274,6 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
     body,
     torso,
     head,
-    neck,
     armL: left.shoulder,
     armR: right.shoulder,
     elbowL: left.elbow,
@@ -201,6 +286,7 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
     geometries,
     dispose() {
       geometries.forEach(geometry => geometry.dispose());
+      material.bumpMap?.dispose();
       material.dispose();
     }
   };

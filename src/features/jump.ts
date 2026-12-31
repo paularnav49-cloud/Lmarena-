@@ -79,14 +79,14 @@ export const JUMP_BUFFER_MS = 120;
 export const COYOTE_MS = 80;
 
 export interface JumpInput {
-  /** Timestamp of the most recent unconsumed press, 0 when the buffer is empty. */
+  /** Timestamp of the most recent unconsumed press, -Infinity when the buffer is empty. */
   requestedAt: number;
   /** Timestamp of the last frame the player was standing on something. */
   lastGroundedAt: number;
 }
 
 export function createJumpInput(now = 0): JumpInput {
-  return { requestedAt: 0, lastGroundedAt: now };
+  return { requestedAt: -Infinity, lastGroundedAt: now };
 }
 
 /** Queue a press. Repeated presses refresh the buffer instead of stacking jumps. */
@@ -100,12 +100,12 @@ export function requestJumpInput(input: JumpInput, now: number): JumpInput {
  */
 export function consumeJump(input: JumpInput, jump: JumpState, now: number, grounded: boolean): { jump: JumpState; input: JumpInput; jumped: boolean } {
   const idle: JumpInput = grounded ? { ...input, lastGroundedAt: now } : input;
-  if (!idle.requestedAt) return { jump, input: idle, jumped: false };
+  if (!Number.isFinite(idle.requestedAt)) return { jump, input: idle, jumped: false };
   const age = now - idle.requestedAt;
-  if (age > JUMP_BUFFER_MS) return { jump, input: { ...idle, requestedAt: 0 }, jumped: false };
+  if (age > JUMP_BUFFER_MS) return { jump, input: { ...idle, requestedAt: -Infinity }, jumped: false };
   const canJump = grounded || now - idle.lastGroundedAt <= COYOTE_MS;
   if (!canJump) return { jump, input: idle, jumped: false };
   const next = tryJump(jump);
-  if (next === jump) return { jump, input: { ...idle, requestedAt: 0 }, jumped: false };
-  return { jump: next, input: { ...idle, requestedAt: 0 }, jumped: true };
+  if (next === jump) return { jump, input: { ...idle, requestedAt: -Infinity }, jumped: false };
+  return { jump: next, input: { ...idle, requestedAt: -Infinity }, jumped: true };
 }
