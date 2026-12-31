@@ -99,6 +99,61 @@ export function equipTool(state: AppState, id: ToolId): AppState {
   return { ...state, tools: { ...state.tools, equipped: { ...state.tools.equipped, [definition.slot]: id } } };
 }
 
+/** The tool the player is holding for a slot, if any (Batch 17: work uses the equipped tool only). */
+export function equippedTool(state: AppState, slot: SkillSlot): ToolDefinition | undefined {
+  const id = state.tools?.equipped?.[slot];
+  if (!id || !ownsTool(state, id)) return undefined;
+  const definition = toolById(id);
+  return definition && definition.slot === slot ? definition : undefined;
+}
+
+/** Every slot with something equipped, for the inventory panel and the hand attachment. */
+export function equippedTools(state: AppState): ToolDefinition[] {
+  return (Object.keys(state.tools?.equipped ?? {}) as SkillSlot[])
+    .map(slot => equippedTool(state, slot))
+    .filter((definition): definition is ToolDefinition => Boolean(definition));
+}
+
+/**
+ * Batch 17 §4: put a tool down. Unequipping never destroys ownership, so the tool stays in the bag and
+ * can be equipped again at any time.
+ */
+export function unequipTool(state: AppState, slot: SkillSlot): AppState {
+  if (!state.tools?.equipped?.[slot]) return state;
+  const equipped = { ...state.tools.equipped };
+  delete equipped[slot];
+  return { ...state, tools: { ...state.tools, equipped } };
+}
+
+export interface ToolGate {
+  ok: boolean;
+  /** Requirement ids, empty when the activity is tool-free. */
+  needs: readonly ToolId[];
+  /** True when the player owns a tool that would satisfy the activity but is not equipped. */
+  ownedNotEquipped: boolean;
+  reason: string;
+}
+
+/**
+ * The single gate every activity goes through. A tool only counts while it is equipped: owning an axe
+ * in the bag is not the same as holding it. Tool-free activities always pass.
+ */
+export function toolGate(state: AppState, requires: readonly ToolId[]): ToolGate {
+  if (!requires.length) return { ok: true, needs: [], ownedNotEquipped: false, reason: '' };
+  const equippedMatch = requires.some(id => {
+    const definition = toolById(id);
+    return definition ? equippedTool(state, definition.slot)?.id === id : false;
+  });
+  if (equippedMatch) return { ok: true, needs: [], ownedNotEquipped: false, reason: '' };
+  const owned = requires.filter(id => ownsTool(state, id));
+  if (owned.length) {
+    const names = owned.map(id => toolById(id)?.name ?? id).join(' or ');
+    return { ok: false, needs: [...requires], ownedNotEquipped: true, reason: `Equip your ${names} from the Bag to do this.` };
+  }
+  const names = requires.map(id => toolById(id)?.name ?? id).join(' or ');
+  return { ok: false, needs: [...requires], ownedNotEquipped: false, reason: `You need a ${names} first. Buy it with XP at this island's shop.` };
+}
+
 /** The free Basic Hoe is granted once, lazily, so no player can be locked out of the loop (§8.5). */
 export function ensureStarterTool(state: AppState, now = new Date()): AppState {
   // Batch 15: the free starter kit is the hoe and the watering can, so a brand-new player can sow

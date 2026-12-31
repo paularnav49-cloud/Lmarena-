@@ -43,6 +43,9 @@ export interface PlayerRig {
   armR: THREE.Group;
   elbowL: THREE.Group;
   elbowR: THREE.Group;
+  /** Empty anchors at the end of each forearm, where an equipped tool is held. */
+  handL: THREE.Group;
+  handR: THREE.Group;
   legL: THREE.Group;
   legR: THREE.Group;
   kneeL: THREE.Group;
@@ -98,6 +101,19 @@ const scaled = (x: number, y: number, z: number, translate?: THREE.Matrix4): THR
  * Height budget: soles 0.00 → hip 0.90 (0.90 legs) → shoulder 1.44 → head base 1.55 → head top 1.80.
  * Arms hang 0.70 from the shoulder, so the fingertips reach 0.74.
  */
+
+/**
+ * Batch 17 §4: a tool hangs from the hand, not from the body. The anchor is an empty group at the end
+ * of the forearm, so swapping tools only swaps one child and never rebuilds the character.
+ */
+function handAnchor(elbow: THREE.Group, side: 'left' | 'right'): THREE.Group {
+  const anchor = new THREE.Group();
+  anchor.name = `hand-${side}`;
+  anchor.position.set(0, -0.31, 0.015);
+  anchor.rotation.set(Math.PI / 2.35, 0, side === 'right' ? -0.12 : 0.12);
+  elbow.add(anchor);
+  return anchor;
+}
 export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
   const segments = SEGMENTS[quality] ?? SEGMENTS.medium;
   const geometries: THREE.BufferGeometry[] = [];
@@ -278,6 +294,8 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
     armR: right.shoulder,
     elbowL: left.elbow,
     elbowR: right.elbow,
+    handL: handAnchor(left.elbow, 'left'),
+    handR: handAnchor(right.elbow, 'right'),
     legL: legLeft.hip,
     legR: legRight.hip,
     kneeL: legLeft.knee,

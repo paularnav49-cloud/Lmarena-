@@ -1,16 +1,17 @@
 import type { AppState, ResourceId, ToolId } from '../types';
-import { escapeHtml, sectionHeading, emptyState, asset } from '../components/ui';
+import { escapeHtml, sectionHeading, asset } from '../components/ui';
 import { icon } from '../components/icons';
-import { catalogueItem } from '../data/catalogue';
 import { islandDefinition } from '../data/islands';
-import { itemLedger, locationOf } from '../data/inventory';
 import { RECIPES, canAfford, cropById, cropState, farmPlots, positionedNodes, resourceEmoji, resourceName, work, activeExpedition, expeditionComplete, EXPEDITIONS, ENERGY_CAP, EXCHANGES, type NodeDefinition } from '../data/world';
 import { ACTIVITIES, SELLABLE, SELL_PRICES, activitiesFor, stationById, stationsFor, type ActivityDef } from '../data/activities';
 import { activityStatus, missingToolIds, targetReadiness, toolHint, stationKey, type WorkOptions } from '../data/work';
 import { TOOLS, bestTool, toolsForIsland, toolById, totalToolXp } from '../data/tools';
 import { xpAvailable, xpLifetime } from '../data/economy';
 import { shopItems, ownedCount } from '../data/shop';
-import type { ShopItem } from '../types';
+import { inventoryItems, inventoryPets, inventoryResources, inventorySummary, inventoryTools, catalogueRows } from '../data/inventoryview';
+import { SELL_PRICES as SELL_TABLE } from '../data/activities';
+import { islandPlan, guideSummary, shopStock } from '../data/islandplan';
+import { saleRows, SALE_CAP } from '../data/trade';
 
 /**
  * Batch 15 work UI (§16). Every card states what the activity needs, where it happens, what it
@@ -237,16 +238,19 @@ export function shopPanel(state: AppState, tab: 'tools' | 'items' = 'tools'): st
       <button type="button" class="button button--${coins >= price ? 'primary' : 'secondary'}" data-action="seed-buy" data-crop="${crop}" ${coins >= price ? '' : 'disabled'}>${coins >= price ? `Buy · ${price}` : `Need ${price - coins}`}</button>
     </article>`;
   }).join('');
-  const itemRows = shopItems.slice(0, 12).map((item: ShopItem) => {
+  const plan = islandPlan(islandId);
+  const itemRows = catalogueRows(shopStock(islandId)).map(item => {
     const owned = ownedCount(state, item.id);
-    return `<article class="shop-row ${owned && item.unique ? 'is-owned' : ''}">
+    const definition = shopItems.find(entry => entry.id === item.id);
+    const unique = definition?.unique ?? false;
+    return `<article class="shop-row ${owned && unique ? 'is-owned' : ''}">
       <span class="shop-row__icon color--${item.color}"><img src="${asset(item.artwork)}" alt="" width="30" height="30" /></span>
       <div class="shop-row__copy"><strong>${escapeHtml(item.name)}</strong><small>${item.price.toLocaleString()} coins · ${owned ? `owned ${owned}` : 'not owned'}</small></div>
-      <button type="button" class="button button--${coins >= item.price ? 'primary' : 'secondary'}" data-action="shop-buy" data-id="${item.id}" ${item.unique && owned ? 'disabled' : ''}>${item.unique && owned ? 'Owned' : `Buy · ${item.price.toLocaleString()}`}</button>
+      <button type="button" class="button button--${coins >= item.price ? 'primary' : 'secondary'}" data-action="shop-buy" data-id="${item.id}" ${unique && owned ? 'disabled' : ''}>${unique && owned ? 'Owned' : `Buy · ${item.price.toLocaleString()}`}</button>
     </article>`;
   }).join('');
   return `<section class="card island-work shop-sheet" aria-label="Island shop">
-    ${sectionHeading('Shop', 'Tools cost XP. Items, seeds and supplies cost coins. The two never mix.')}
+    ${sectionHeading(plan.shop.name, `${plan.shop.keeper}: ${plan.shop.greeting} Tools cost XP. Items and seeds cost coins — the two never mix.`)}
     <div class="shop-tabs" role="tablist">
       <button type="button" role="tab" class="shop-tab ${tab === 'tools' ? 'is-active' : ''}" data-action="work-tab" data-panel="shop-tools">${XP_ICON} Tools · ${available.toLocaleString()} XP</button>
       <button type="button" role="tab" class="shop-tab ${tab === 'items' ? 'is-active' : ''}" data-action="work-tab" data-panel="shop-items">${COIN_ICON} Items · ${coins.toLocaleString()} coins</button>
@@ -256,32 +260,81 @@ export function shopPanel(state: AppState, tab: 'tools' | 'items' = 'tools'): st
   </section>`;
 }
 
-function itemRow(state: AppState, item: { id: string; itemId: string }): string {
-  const definition = catalogueItem(item.itemId);
-  const location = locationOf(state, item.id);
-  const level = (item as { level?: number }).level ?? 1;
-  return `<article class="satchel-row ${location ? 'is-placed' : ''}">
-    <span class="satchel-art color--${definition?.color ?? 'green'}"><img src="${asset(definition?.artwork ?? '')}" alt="" width="38" height="38" /></span>
-    <div class="satchel-copy">
-      <strong>${escapeHtml(definition?.name ?? item.itemId)}${level > 1 ? ` <span class="badge">Lv ${level}</span>` : ''}</strong>
-      <small>${location ? `On ${escapeHtml(state.islands.names[location.islandId] ?? location.islandId)} · tile ${location.placement.x + 1}, ${location.placement.y + 1}` : 'In your satchel'}</small>
-    </div>
-    <div class="button-row">${location
-      ? `<button type="button" class="button button--secondary" data-action="island-remove" data-id="${escapeHtml(location.placement.id)}">Return</button>`
-      : `<button type="button" class="button button--primary" data-action="island-place" data-id="${escapeHtml(item.id)}">Place</button>`}</div>
-  </article>`;
+/**
+ * Batch 17 section 4: the bag. Four categories — tools, resources, items, companions — with real
+ * quantities, an equip/unequip control per tool and a sell control per resource. Nothing here can
+ * create an item: every row is read back from the save.
+ */
+export function satchelPanel(state: AppState): string {
+  const summary = inventorySummary(state);
+  const tools = inventoryTools(state);
+  const resources = inventoryResources(state);
+  const items = inventoryItems(state);
+  const pets = inventoryPets(state);
+  const equipped = tools.filter(tool => tool.equipped);
+  const toolRow = (tool: ReturnType<typeof inventoryTools>[number]): string => `<article class="bag-row ${tool.equipped ? 'is-equipped' : ''}" data-bag-row="tool-${tool.id}">
+      <span class="bag-row__icon" aria-hidden="true">${tool.icon}</span>
+      <div class="bag-row__copy"><strong>${escapeHtml(tool.name)}${tool.equipped ? ' <span class="badge">Equipped</span>' : ''}</strong><small>${escapeHtml(tool.effect)}</small><small class="muted">${escapeHtml(islandDefinition(tool.islandId)?.name ?? tool.islandId)} · ${escapeHtml(tool.slot)} slot${tool.superseded ? ' · another tool is in hand' : ''}</small></div>
+      <button type="button" class="button button--${tool.equipped ? 'secondary' : 'primary'}" data-action="${tool.equipped ? 'tool-unequip' : 'tool-equip'}" data-id="${tool.id}" ${tool.equipped ? `data-slot="${tool.slot}"` : ''}>${tool.equipped ? 'Put down' : 'Equip'}</button>
+    </article>`;
+  const resourceRow = (row: ReturnType<typeof inventoryResources>[number]): string => {
+    const price = SELL_TABLE[row.id] ?? 0;
+    return `<article class="bag-row" data-bag-row="resource-${row.id}">
+      <span class="bag-row__icon" aria-hidden="true">${row.emoji}</span>
+      <div class="bag-row__copy"><strong>${escapeHtml(row.name)} ×${row.quantity}</strong><small>${price ? `${price} coins each at a guide` : 'Not sold by guides'}</small></div>
+      ${price ? `<div class="button-row"><button type="button" class="button button--secondary" data-action="sell-resource" data-id="${row.id}" data-units="1" ${row.quantity < 1 ? 'disabled' : ''}>Sell 1</button><button type="button" class="button button--secondary" data-action="sell-resource" data-id="${row.id}" data-units="${Math.min(SALE_CAP, row.quantity)}" ${row.quantity < 2 ? 'disabled' : ''}>Sell ${Math.min(SALE_CAP, row.quantity)}</button></div>` : ''}
+    </article>`;
+  };
+  const itemRow = (row: ReturnType<typeof inventoryItems>[number]): string => `<article class="bag-row" data-bag-row="item-${escapeHtml(row.itemId)}">
+      <span class="bag-row__icon" aria-hidden="true">${row.artwork ? `<img src="${asset(row.artwork)}" alt="" width="34" height="34" />` : '🎒'}</span>
+      <div class="bag-row__copy"><strong>${escapeHtml(row.name)} ×${row.quantity}</strong><small>${row.kind === 'consumable' ? 'Consumable · used by the farm' : `${row.placed} placed · ${row.quantity - row.placed} in the bag`}</small></div>
+    </article>`;
+  const petRow = (row: ReturnType<typeof inventoryPets>[number]): string => `<article class="bag-row" data-bag-row="pet-${row.id}">
+      <span class="bag-row__icon" aria-hidden="true">${row.emoji}</span>
+      <div class="bag-row__copy"><strong>${escapeHtml(row.name)}</strong><small>${escapeHtml(row.rarity)} · ${row.onThisIsland ? 'roaming this island' : 'waiting in your collection'}</small></div>
+      <button type="button" class="button button--secondary" data-action="pet-place-viewer" data-id="${row.id}">${row.onThisIsland ? 'Reposition' : 'Bring here'}</button>
+    </article>`;
+  return `<section class="card island-work satchel" aria-label="Your bag">
+    ${sectionHeading('Your bag', 'Everything you own lives here: tools, resources, items and companions.', `<span class="badge">${summary.tools} tools · ${summary.resources} resources · ${summary.items} items · ${summary.pets} pets</span>`)}
+    <div class="bag-summary"><span>${XP_ICON} ${xpAvailable(state).toLocaleString()} available</span><span>${COIN_ICON} ${state.rewards.coins.toLocaleString()}</span><span>⚡ ${work(state).energy} / ${ENERGY_CAP}</span><span>🎒 ${equipped.length ? `Holding ${escapeHtml(equipped.map(tool => tool.name).join(', '))}` : 'Empty hands'}</span></div>
+    <h3 class="work-subtitle">Tools (${tools.length})</h3>
+    <div class="bag-list">${tools.map(toolRow).join('') || '<p class="muted">No tools yet. The free hoe and watering can arrive with your first island.</p>'}</div>
+    <h3 class="work-subtitle">Resources (${resources.length})</h3>
+    <div class="bag-list">${resources.map(resourceRow).join('') || '<p class="muted">Nothing gathered yet. Walk to a tree, rock or fishing hole and interact.</p>'}</div>
+    <h3 class="work-subtitle">Items (${items.length})</h3>
+    <div class="bag-list">${items.map(itemRow).join('') || '<p class="muted">No items yet. Buy one at a shop or craft one at the forge.</p>'}</div>
+    <h3 class="work-subtitle">Companions (${pets.length})</h3>
+    <div class="bag-list">${pets.map(petRow).join('') || '<p class="muted">No companions yet. Adopt one from the island controls.</p>'}</div>
+    <p class="field-hint">Selling happens at the guide by each island's work area. Equipped tools are the only ones that perform work.</p>
+  </section>`;
 }
 
-export function satchelPanel(state: AppState): string {
-  const rows = itemLedger(state);
-  const placed = rows.filter(row => row.islandId).length;
-  const tools = Object.values(state.tools.owned) as { id: ToolId }[];
-  return `<section class="card island-work satchel" aria-label="Global satchel">
-    ${sectionHeading('Your satchel', 'One shared inventory for every island. Objects stay owned here even while placed elsewhere.', `<span class="badge">${rows.length} owned · ${placed} placed</span>`)}
-    <h3 class="work-subtitle">Tools (${tools.length})</h3>
-    <div class="node-list">${tools.map(record => `<article class="node-row is-ready"><span class="node-art">${toolById(record.id)?.icon ?? '🔧'}</span><div class="node-copy"><strong>${escapeHtml(toolById(record.id)?.name ?? record.id)}</strong><small>${escapeHtml(toolById(record.id)?.effect ?? '')}</small></div></article>`).join('') || '<p class="muted">No tools yet.</p>'}</div>
-    <h3 class="work-subtitle">Objects</h3>
-    ${rows.length ? `<div class="satchel-list">${rows.map(row => itemRow(state, row.item as { id: string; itemId: string })).join('')}</div>` : emptyState('Nothing owned yet', 'Buy a decoration in the shop or craft one at the forge.', 'shop')}
+/** Batch 17 section 3: the guide NPC's conversation, tool checklist and buy-back counter. */
+export function guidePanel(state: AppState, islandId = state.islands.activeId): string {
+  const plan = islandPlan(islandId);
+  const guide = guideSummary(state, islandId);
+  const rows = saleRows(state).filter(row => row.owned > 0);
+  const activityRows = activitiesFor(islandId).filter(activity => activity.target.kind !== 'expedition').map(activity => {
+    const gate = activity.requires.length === 0 ? '' : activity.requires.some(id => state.tools.equipped?.[toolById(id)?.slot ?? 'toolkit'] === id) ? 'ready' : 'needs a tool';
+    return `<li data-guide-activity="${activity.id}"><strong>${escapeHtml(activity.name)}</strong> <small>${gate ? escapeHtml(gate) : 'no tool needed'} · ${activity.xp} XP${activity.coins ? ` · ${activity.coins} coins` : ''}</small></li>`;
+  }).join('');
+  const toolRows = guide.tools.map(tool => `<article class="bag-row ${tool.equipped ? 'is-equipped' : ''}">
+      <span class="bag-row__icon">${toolById(tool.id)?.icon ?? '🔧'}</span>
+      <div class="bag-row__copy"><strong>${escapeHtml(tool.name)}</strong><small>${escapeHtml(tool.effect)}</small></div>
+      ${!tool.owned
+        ? `<button type="button" class="button button--secondary" data-action="tool-buy" data-id="${tool.id}">Buy · ${tool.price} XP</button>`
+        : tool.equipped
+          ? '<span class="pill pill--completed">Equipped</span>'
+          : `<button type="button" class="button button--primary" data-action="tool-equip" data-id="${tool.id}">Equip</button>`}
+    </article>`).join('');
+  return `<section class="card island-work guide-panel" aria-label="${escapeHtml(plan.guide.name)} the ${escapeHtml(plan.guide.role)}">
+    ${sectionHeading(`${plan.guide.name} · ${plan.guide.role}`, guide.intro, `<span class="badge">${escapeHtml(state.islands.names[islandId] ?? islandDefinition(islandId)?.name ?? islandId)}</span>`)}
+    <div class="guide-work"><strong>${escapeHtml(plan.work.label)}</strong><ul>${activityRows}</ul></div>
+    <h3 class="work-subtitle">What this work needs</h3>
+    <div class="bag-list">${toolRows || '<p class="muted">This island’s work needs no tools.</p>'}</div>
+    <h3 class="work-subtitle">Sell your haul</h3>
+    <div class="bag-list">${rows.map(row => `<article class="bag-row"><span class="bag-row__icon">${row.emoji}</span><div class="bag-row__copy"><strong>${escapeHtml(row.name)} ×${row.owned}</strong><small>${row.price} coins each</small></div><div class="button-row"><button type="button" class="button button--secondary" data-action="sell-resource" data-id="${row.id}" data-units="1">Sell 1</button><button type="button" class="button button--secondary" data-action="sell-resource" data-id="${row.id}" data-units="${Math.min(SALE_CAP, row.owned)}">Sell ${Math.min(SALE_CAP, row.owned)}</button></div></article>`).join('') || '<p class="muted">Nothing to sell yet — gather something first.</p>'}</div>
+    <p class="field-hint">Sales are paid in coins from the same ledger as work, plus a little XP. Walk to ${escapeHtml(plan.guide.name)} by the work area for the counter to open.</p>
   </section>`;
 }
 
@@ -300,19 +353,20 @@ export function travelPanel(state: AppState): string {
 }
 
 /** The drawer body: the island's own directory, with the shared satchel and travel sheets. */
-export function islandWorkPanel(state: AppState, tab: 'directory' | 'shop' | 'shop-tools' | 'shop-items' | 'tools' | 'satchel' | 'travel' = 'directory', now = new Date()): string {
+export function islandWorkPanel(state: AppState, tab: 'directory' | 'guide' | 'shop' | 'shop-tools' | 'shop-items' | 'tools' | 'satchel' | 'travel' = 'directory', now = new Date()): string {
   const islandId = state.islands.activeId;
   const header = `<div class="work-summary"><span>${XP_ICON} ${xpAvailable(state).toLocaleString()} available · ${xpLifetime(state).toLocaleString()} lifetime</span><span>${COIN_ICON} ${state.rewards.coins.toLocaleString()}</span><span>⚡ ${work(state).energy} / ${ENERGY_CAP}</span></div>`;
   const tabs: { key: typeof tab; label: string }[] = [
-    { key: 'directory', label: '⛏ Work' }, { key: 'shop', label: '🛒 Shop' }, { key: 'tools', label: '🔧 Tools' },
-    { key: 'satchel', label: '🎒 Your satchel' }, { key: 'travel', label: '🧭 Fast travel' }
+    { key: 'directory', label: '⛏ Work' }, { key: 'guide', label: '🧑‍🌾 Guide' }, { key: 'shop', label: '🛒 Shop' },
+    { key: 'tools', label: '🔧 Tools' }, { key: 'satchel', label: '🎒 Bag' }, { key: 'travel', label: '🧭 Travel' }
   ];
   const tabbar = `<div class="work-tabs" role="tablist">${tabs.map(entry => `<button type="button" role="tab" class="work-tab ${tab === entry.key || (entry.key === 'shop' && tab.startsWith('shop')) ? 'is-active' : ''}" data-action="work-tab" data-panel="${entry.key}">${entry.label}</button>`).join('')}</div>`;
   return `${header}${tabbar}${tabBody(state, islandId, tab, now)}`;
 }
 
-function tabBody(state: AppState, islandId: string, tab: 'directory' | 'shop' | 'shop-tools' | 'shop-items' | 'tools' | 'satchel' | 'travel', now: Date): string {
+function tabBody(state: AppState, islandId: string, tab: 'directory' | 'guide' | 'shop' | 'shop-tools' | 'shop-items' | 'tools' | 'satchel' | 'travel', now: Date): string {
   const directory = `${islandId === 'starter' ? farmSection(state, now) : ''}${resourceSection(state, islandId, now)}${islandId === 'snow' ? expeditionSection(state, now) : ''}${stationSection(state, islandId, now)}`;
+  if (tab === 'guide') return guidePanel(state, islandId);
   if (tab === 'shop' || tab === 'shop-tools') return shopPanel(state, 'tools');
   if (tab === 'shop-items') return shopPanel(state, 'items');
   if (tab === 'tools') return toolsPanel(state);

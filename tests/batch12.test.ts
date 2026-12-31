@@ -246,7 +246,8 @@ test('crafting spends resources once and creates one real object', () => {
   const state: AppState = {
     ...base,
     islands: { ...base.islands, unlockedIds: ['starter', 'forest', 'desert', 'snow', 'volcanic'], activeId: 'volcanic' },
-    tools: { ...base.tools, owned: { ...base.tools.owned, 'craft.hammer': { id: 'craft.hammer', islandId: 'volcanic', tier: 0, purchasedAt: NOW.toISOString() } } }
+    // Batch 17: the hammer must be in hand, not merely owned, to work the forge.
+    tools: { ...base.tools, owned: { ...base.tools.owned, 'craft.hammer': { id: 'craft.hammer', islandId: 'volcanic', tier: 0, purchasedAt: NOW.toISOString() } }, equipped: { ...base.tools.equipped, craft: 'craft.hammer' } }
   };
   assert.equal(runWorkAction(state, 'craft', { id: recipe.id }, NOW).ok, false);
   const stocked: AppState = { ...state, world: { ...state.world, work: { ...work(state), resources: { ...work(state).resources, wood: 20, stone: 20 } } } };

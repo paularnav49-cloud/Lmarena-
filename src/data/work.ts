@@ -3,7 +3,7 @@ import { localDate } from './dates';
 import { makeId } from './ids';
 import { ACTIVITIES, SELL_PRICES, activityById, type ActivityDef } from './activities';
 import { grantXp, xpAvailable } from './economy';
-import { ownsTool, toolById } from './tools';
+import { ownsTool, toolById, toolGate } from './tools';
 import {
   CROPS, EXPEDITIONS, EXCHANGES, RECIPES, RESOURCES, activeExpedition, bumpCount,
   canAfford, collectNode, cropById, cropState, expeditionComplete, farmPlots, formatDuration, grantResources,
@@ -67,11 +67,14 @@ export function cooldownRemaining(state: AppState, activityId: string, targetKey
   return Math.max(0, cooldownUntil(state, activityId, targetKey) - now.getTime());
 }
 
-/** The tools this activity still needs (empty when satisfied). */
+/**
+ * The tools this activity still needs (empty when satisfied). Batch 17 changed "owned" to "equipped":
+ * the tool in the player's hand is what performs the work, and the inventory is where it is put on.
+ */
 export function missingToolIds(state: AppState, activity: ActivityDef): ToolId[] {
   if (!activity.requires.length) return [];
-  if (activity.requires.some(id => ownsTool(state, id))) return [];
-  return activity.requires;
+  const gate = toolGate(state, activity.requires);
+  return gate.ok ? [] : [...activity.requires];
 }
 
 export function toolHint(ids: ToolId[]): string {
@@ -250,8 +253,8 @@ export function beginActivity(state: AppState, activityId: string, targetKey: st
   if (!activity) return fail(state, 'Unknown activity.');
   if (!state.islands.unlockedIds.includes(activity.islandId)) return fail(state, 'That island is still locked.');
   if (activity.islandId !== state.islands.activeId) return fail(state, `You must be on ${activity.islandId} to do this.`);
-  const missing = missingToolIds(state, activity);
-  if (missing.length) return fail(state, `You need a ${toolHint(missing)} first. Visit the shop to buy one with XP.`);
+  const gate = toolGate(state, activity.requires);
+  if (!gate.ok) return fail(state, gate.reason);
   const useKey = targetKey || stationKey(activity.stationId);
   const running = workState(state, now).inProgress;
   if (running && !(running.activityId === activity.id && running.targetKey === useKey)) {

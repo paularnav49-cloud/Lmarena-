@@ -184,7 +184,10 @@ test('daily caps, energy and cooldowns gate activities with readable reasons', (
   assert.equal(refused.ok, false);
   assert.match(refused.message, /rod/i);
 
-  const weak = beginActivity({ ...state, tools: { ...state.tools, owned: { ...state.tools.owned, 'rod.basic': { id: 'rod.basic', islandId: 'snow', tier: 0, purchasedAt: NOW.toISOString() } } } }, 'fish', `snow:${hole.id}`, {}, NOW);
+  // Batch 17: owning the rod is not enough — it has to be equipped.
+  const fishingKit = { owned: { ...state.tools.owned, 'rod.basic': { id: 'rod.basic' as const, islandId: 'snow', tier: 0 as const, purchasedAt: NOW.toISOString() } }, equipped: { ...state.tools.equipped, rod: 'rod.basic' as const }, purchases: state.tools.purchases };
+  assert.equal(beginActivity({ ...state, tools: { ...fishingKit, equipped: {} } }, 'fish', `snow:${hole.id}`, {}, NOW).ok, false, 'a rod in the bag does not fish');
+  const weak = beginActivity({ ...state, tools: fishingKit }, 'fish', `snow:${hole.id}`, {}, NOW);
   assert.equal(weak.ok, true, 'energy 3 covers one fishing trip');
 
   const tired = { ...state, world: { ...state.world, work: { ...work(state), energy: 0 } }, tools: state.tools };
@@ -241,8 +244,8 @@ test('the drawer keeps tools priced in XP and items or seeds priced in coins apa
   assert.match(drawer, /available/, 'available and lifetime XP are both shown');
   assert.match(source('src/features/work.ts'), /data-action="work-claim"/, 'claims use one explicit button');
   assert.match(drawer, /lifetime/);
-  assert.match(drawer, /Your satchel/);
-  assert.match(drawer, /Fast travel/);
+  assert.match(drawer, /data-panel="satchel"/);
+  assert.match(drawer, /data-panel="travel"/);
   assert.equal(REACH, 2.2, 'the interaction radius is 2.2 m');
 });
 

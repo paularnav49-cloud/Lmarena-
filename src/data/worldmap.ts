@@ -6,10 +6,16 @@ import { ISLANDS } from './islands';
 // ordinary neighbours. All geometry here is expressed in coordinates relative to the island the
 // player is currently standing on, so the player controller keeps a local frame.
 
-export const ISLAND_RADIUS = 12.1;
-export const WALK_RADIUS = 11.8;
-export const BRIDGE_SHORE = 11.6;
-export const WORLD_SPACING = 34;
+// Batch 17 section 1: every island is 2.7x its old walkable area (radius 11.8 -> 19.5 m), with the
+// world spacing widened in the same proportion so the bridges keep their 10-11 m decks and the
+// islands never merge into one landmass. All geometry reads these constants; nothing re-hardcodes them.
+export const ISLAND_RADIUS = 20.0;
+export const WALK_RADIUS = 19.5;
+export const BRIDGE_SHORE = 19.3;
+/** Radius of the sand/rock ring that meets the water. */
+export const COAST_RADIUS = 20.35;
+export const COAST_SKIRT_RADIUS = 21.1;
+export const WORLD_SPACING = 51;
 export const OCEAN_Y = 0;
 export const BRIDGE_DECK_Y = 0.55;
 export const BRIDGE_WIDTH = 3.5;
@@ -115,7 +121,18 @@ export function bridgePoint(bridge: Bridge, x: number, z: number): BridgePoint |
 /** Terrain height of any island, identical to the renderer's landform. */
 export function terrainHeight(radius: number, angle: number): number {
   const r = Math.min(ISLAND_RADIUS, Math.max(0, radius));
-  return 0.23 + 0.88 * Math.pow(Math.max(0, 1 - r / 11.8), 1.45) + 0.16 * Math.sin(r * 1.35 + Math.sin(angle * 2) * 0.6) * Math.pow(r / 11.8, 1.2);
+  const t = r / WALK_RADIUS;
+  return 0.23 + 0.88 * Math.pow(Math.max(0, 1 - t), 1.45) + 0.16 * Math.sin(t * 16 + Math.sin(angle * 2) * 0.6) * Math.pow(t, 1.2);
+}
+
+/** Slope of the terrain along +Z at a point, used by the character's ground alignment. */
+export function terrainSlope(x: number, z: number): { x: number; z: number } {
+  const h = 0.25;
+  const a0 = Math.atan2(z, x);
+  return {
+    x: terrainHeight(Math.hypot(x + h, z), Math.atan2(z, x + h)) - terrainHeight(Math.hypot(x - h, z), Math.atan2(z, x - h)),
+    z: terrainHeight(Math.hypot(x, z + h), a0) - terrainHeight(Math.hypot(x, z - h), a0)
+  };
 }
 
 export type GroundKind = 'island' | 'bridge' | 'ocean';

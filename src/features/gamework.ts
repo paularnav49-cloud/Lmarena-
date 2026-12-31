@@ -2,7 +2,11 @@ import type { AppState } from '../types';
 import { escapeHtml } from '../components/ui';
 import { cropState, farmPlots, formatDuration, nodeState, positionedNodes, work, ENERGY_CAP, type NodeDefinition } from '../data/world';
 import { activityStatus, beginActivity, cancelActivity, claimActivity, startExpeditionFor, abandonExpeditionFor, travelFor, type WorkOptions } from '../data/work';
-import { purchaseTool, equipTool } from '../data/tools';
+import { purchaseTool, equipTool, unequipTool } from '../data/tools';
+import { shopPurchaseError, buyFromShop, sellToGuide, buySeeds, SEED_PRICES, type SeedCrop } from '../data/trade';
+import { islandPlan, interactablesFor, guideSummary } from '../data/islandplan';
+import { nodeWorldPosition } from '../data/nodelayout';
+import { toggleEquipped } from '../data/inventoryview';
 import { activityById } from '../data/activities';
 import type { CropId } from '../types';
 import { islandWorkPanel } from './work';
@@ -12,7 +16,7 @@ import { islandWorkPanel } from './work';
 // single explicit claim (or a second interact) resolves it exactly once.
 
 export interface WorkTarget {
-  kind: 'plot' | 'node';
+  kind: 'plot' | 'node' | 'shop' | 'guide' | 'workarea';
   id: string;
   action?: 'plant' | 'water' | 'harvest' | 'collect';
   label: string;
@@ -30,6 +34,14 @@ export const worldToTile = (x: number, z: number): { x: number; y: number } => (
 /** The nearest plot or node the player can act on right now (pure: unit tested). */
 export function nearbyTargets(state: AppState, x: number, z: number, reach = REACH, now = new Date()): WorkTarget[] {
   const targets: WorkTarget[] = [];
+  // Batch 17: the shopkeeper, the guide and the work-area bench are physical interaction points, so
+  // they appear in the same prompt as plots and nodes.
+  for (const point of interactablesFor(state.islands.activeId)) {
+    const distance = Math.hypot(point.x - x, point.z - z);
+    if (distance > Math.max(reach, point.reach)) continue;
+    const label = point.kind === 'shop' ? `Enter ${point.label}` : point.kind === 'guide' ? `Talk to ${point.label}` : `Use the ${point.label}`;
+    targets.push({ kind: point.kind === 'work' ? 'workarea' : point.kind, id: point.key, label, hint: point.kind === 'guide' ? 'Work, tools and selling' : point.kind === 'shop' ? 'Tools and island goods' : 'Start an activity here', distance });
+  }
   for (const plot of farmPlots(state, state.islands.activeId)) {
     const point = tileToWorld(plot);
     const distance = Math.hypot(point.x - x, point.z - z);
@@ -41,7 +53,8 @@ export function nearbyTargets(state: AppState, x: number, z: number, reach = REA
     else targets.push({ kind: 'plot', id: plot.id, label: 'Plant a crop', hint: 'Open the farm to choose wheat, carrot or pumpkin', distance });
   }
   for (const node of positionedNodes(state, state.islands.activeId)) {
-    const point = tileToWorld(node);
+    // Batch 17: nodes are spread across the larger island in world metres, not the small tile grid.
+    const point = nodeWorldPosition(state, node);
     const distance = Math.hypot(point.x - x, point.z - z);
     if (distance > reach) continue;
     const status = nodeState(state, node, now);
@@ -53,10 +66,10 @@ export function nearbyTargets(state: AppState, x: number, z: number, reach = REA
 
 export const promptFor = (state: AppState, x: number, z: number, now = new Date()): WorkTarget | undefined => nearbyTargets(state, x, z, REACH, now)[0];
 
-type PanelTab = 'directory' | 'shop' | 'shop-tools' | 'shop-items' | 'tools' | 'satchel' | 'travel';
-type TabKey = 'directory' | 'shop' | 'tools' | 'satchel' | 'travel';
-const PANEL_TABS: TabKey[] = ['directory', 'shop', 'tools', 'satchel', 'travel'];
-const TAB_LABELS: Record<TabKey, string> = { directory: '⛏ Work', shop: '🛒 Shop', tools: '🔧 Tools', satchel: '🎒 Satchel', travel: '🧭 Travel' };
+type PanelTab = 'directory' | 'guide' | 'shop' | 'shop-tools' | 'shop-items' | 'tools' | 'satchel' | 'travel';
+type TabKey = 'directory' | 'guide' | 'shop' | 'tools' | 'satchel' | 'travel';
+const PANEL_TABS: TabKey[] = ['directory', 'guide', 'shop', 'tools', 'satchel', 'travel'];
+const TAB_LABELS: Record<TabKey, string> = { directory: '⛏ Work', guide: '🧑‍🌾 Guide', shop: '🛒 Shop', tools: '🔧 Tools', satchel: '🎒 Bag', travel: '🧭 Travel' };
 
 /** The landscape work drawer, part of the game HUD, hidden until the player opens it. */
 export function gameWorkDrawer(state: AppState, tab: PanelTab = 'directory'): string {
@@ -175,8 +188,40 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
     return map[kind] ?? 'collect';
   };
 
+  /** How close the player is to this island's guide, used to gate selling. */
+  const guideDistance = (): number => {
+    const plan = islandPlan(options.getState().islands.activeId);
+    return Math.hypot(plan.guide.x - position.x, plan.guide.z - position.z);
+  };
+
+  const sell = (resource: string, units: number): void => {
+    if (guideDistance() > 4.2) { toast('Walk to the guide by the work area to sell your haul.'); return; }
+    const result = sellToGuide(options.getState(), resource as never, units);
+    applyOutcome(result);
+  };
+
   const interact = (key: string): void => {
     const state = options.getState();
+    if (key.startsWith('shop:')) {
+      // The shopkeeper opens the shop sheet that belongs to this island's building.
+      tab = 'shop';
+      setOpen(true);
+      toast(`${islandPlan(state.islands.activeId).shop.keeper}: Welcome in.`);
+      return;
+    }
+    if (key.startsWith('guide:')) {
+      tab = 'guide';
+      setOpen(true);
+      const guide = guideSummary(state);
+      toast(`${guide.islandName}: ${guide.workLabel}.`);
+      return;
+    }
+    if (key.startsWith('workarea:')) {
+      tab = 'directory';
+      setOpen(true);
+      toast('Select an activity, then perform it at the matching object.');
+      return;
+    }
     if (key.startsWith('station:')) {
       // Stations are directories: opening one never grants anything.
       tab = 'directory';
@@ -221,13 +266,58 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
     if (gameAction === 'work-close') { setOpen(false); event.preventDefault(); return; }
     if (gameAction === 'work-tab') { tab = (element.dataset.panel ?? 'directory') as PanelTab; refresh(); event.preventDefault(); return; }
     if (gameAction === 'work-prompt') {
-      if (target?.action) interact(target.kind === 'plot' ? `plot:${target.id}` : target.id);
-      else { setOpen(true); }
+      if (target) interact(target.kind === 'plot' ? `plot:${target.id}` : target.id);
+      else setOpen(true);
       event.preventDefault();
       return;
     }
     const action = element.dataset.action;
-    if (!action || !action.startsWith('work-')) return;
+    if (!action) return;
+    // Batch 17 §4/§7: bag, shop and guide actions are handled here so they work inside the game HUD
+    // with immediate feedback (the page-level handler is not reachable while the viewer is open).
+    if (action === 'shop-buy') {
+      event.preventDefault();
+      event.stopPropagation();
+      const id = element.dataset.id ?? '';
+      const error = shopPurchaseError(options.getState(), id);
+      if (error) { toast(error); return; }
+      const result = buyFromShop(options.getState(), id);
+      applyOutcome(result);
+      return;
+    }
+    if (action === 'seed-buy') {
+      event.preventDefault();
+      event.stopPropagation();
+      const crop = (element.dataset.crop ?? '') as SeedCrop;
+      if (!(crop in SEED_PRICES)) { toast('That seed is not for sale.'); return; }
+      applyOutcome(buySeeds(options.getState(), crop));
+      return;
+    }
+    if (action === 'tool-equip') {
+      event.preventDefault();
+      event.stopPropagation();
+      const id = element.dataset.id ?? '';
+      options.apply(state => toggleEquipped(state, id as never));
+      toast('Tool equipped. It is now in your hand.');
+      refresh();
+      return;
+    }
+    if (action === 'tool-unequip') {
+      event.preventDefault();
+      event.stopPropagation();
+      const slot = (element.dataset.slot ?? '') as never;
+      options.apply(state => unequipTool(state, slot));
+      toast('Tool put back in the bag.');
+      refresh();
+      return;
+    }
+    if (action === 'sell-resource') {
+      event.preventDefault();
+      event.stopPropagation();
+      sell(element.dataset.id ?? '', Math.max(1, Math.min(25, Number(element.dataset.units ?? 1) || 1)));
+      return;
+    }
+    if (!action.startsWith('work-')) return;
     event.preventDefault();
     event.stopPropagation();
     const dataset = element.dataset;

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import type { AppState } from '../src/types';
 import { defaultState } from '../src/data/state';
 import { PLAYER_RADIUS } from '../src/features/controls';
-import { BRIDGE_WIDTH, bridgesFrom, enteredIsland, relativeCenter, walkableAt, type Bridge } from '../src/data/worldmap';
+import { BRIDGE_WIDTH, WALK_RADIUS, bridgesFrom, enteredIsland, relativeCenter, walkableAt, type Bridge } from '../src/data/worldmap';
 import { BRIDGE } from '../src/features/scale';
 import {
   APPROACH_CLEARANCE, STARTER_HOUSE, STARTER_POND, approachRadius, blockedByObstacles, inApproachZone,
@@ -26,7 +26,11 @@ const bridges = (state = starter()): Bridge[] => bridgesFrom(state);
  * (house, pond, props) or the player's own radius is in the way. This is the same rule the movement
  * loop applies, so "can I reach the bridge?" is answered exactly.
  */
-function reachable(state: AppState, obstacles: Obstacle[], targets: { x: number; z: number }[], step = 0.25, bounds = { minX: -14, maxX: 14, minZ: -38, maxZ: 14 }) {
+function reachable(state: AppState, obstacles: Obstacle[], targets: { x: number; z: number }[], step = 0.25, bounds?: { minX: number; maxX: number; minZ: number; maxZ: number }) {
+  // Batch 17 §1: the world grew, so the flood-fill window is derived from the targets instead of
+  // hard-coding the old 12 m island.
+  const span = Math.max(40, ...targets.map(target => Math.max(Math.abs(target.x), Math.abs(target.z)))) + 6;
+  bounds = bounds ?? { minX: -span, maxX: span, minZ: -span, maxZ: span };
   const cols = Math.round((bounds.maxX - bounds.minX) / step) + 1;
   const rows = Math.round((bounds.maxZ - bounds.minZ) / step) + 1;
   const index = (cx: number, cz: number): number => cz * cols + cx;
@@ -104,7 +108,7 @@ test('the house and the pond stand clear of every bridge mouth', () => {
 test('the house sits inside the walkable island with its door facing the middle', () => {
   const list = bridges();
   const radius = Math.hypot(STARTER_HOUSE.x, STARTER_HOUSE.z);
-  assert.ok(radius < 11.8 - 1, 'the house centre is on walkable ground');
+  assert.ok(radius < WALK_RADIUS - 1, 'the house centre is on walkable ground');
   const yaw = starterHouseYaw();
   // The door faces +z after rotation, so the rotated +z must point back toward (0, 0).
   const doorX = Math.sin(yaw);
@@ -112,7 +116,7 @@ test('the house sits inside the walkable island with its door facing the middle'
   const toCentre = { x: -STARTER_HOUSE.x, z: -STARTER_HOUSE.z };
   const dot = (doorX * toCentre.x + doorZ * toCentre.z) / Math.hypot(toCentre.x, toCentre.z);
   assert.ok(dot > 0.95, 'the door faces the play area');
-  assert.equal(list.some(bridge => Math.hypot(bridge.ax, bridge.az) > 11), true);
+  assert.equal(list.some(bridge => Math.hypot(bridge.ax, bridge.az) > WALK_RADIUS - 1), true);
 });
 
 test('approach pruning removes an obstacle that would seal a bridge and keeps the rest', () => {
@@ -158,10 +162,16 @@ test('the old layout is caught by the same simulation (the bug that was reported
     z: -7.4 + oz,
     r: 2.15
   }));
-  const result = reachable(state, oldHouse, list.map(bridge => ({ x: bridge.ax, z: bridge.az })));
-  const north = list.findIndex(bridge => bridge.az < -11);
+  // Batch 17: the island is larger, so the blocking test is expressed against the bridge mouth itself
+  // (a house parked on the deck) rather than the old -7.4 m coordinates. The simulation must catch it.
+  const north = list.findIndex(bridge => bridge.az < -(WALK_RADIUS - 1));
   assert.ok(north >= 0, 'the north bridge exists');
-  assert.equal(result.targets[north].reachable, false, 'the old house blocked the north bridge');
+  const mouth = list[north];
+  const blocker: Obstacle[] = [{ x: mouth.ax, z: mouth.az - 1.2, r: 2.6 }];
+  const result = reachable(state, blocker, [{ x: mouth.ax, z: mouth.az }]);
+  assert.equal(result.targets[0].reachable, false, 'a building across the mouth seals the bridge');
+  const clear = reachable(state, starterObstacles(), [{ x: mouth.ax, z: mouth.az }]);
+  assert.equal(clear.targets[0].reachable, true, 'the real layout leaves it open');
 });
 
 test('the return trip works once the island has been handed over', () => {

@@ -1,4 +1,5 @@
 import type { ResourceId, ToolId } from '../types';
+import { SHOP_SPOT, stationSlot } from './layout';
 
 /**
  * Batch 15 §5 / §8.2: one table for every profession activity. This file is the single source of
@@ -46,28 +47,38 @@ export interface ActivityDef {
   hint: string;
 }
 
-const S = 6.8; // station radius, metres
+// Batch 17 section 2: shop stations now stand *inside* the physical shop buildings (the renderer skips
+// their sign prop and builds the shop there instead), while every other station sits on the station
+// ring clear of the shop, the guide and all four bridge mouths. Same 14 ids as before, so saved
+// activity keys and the shop panels keep working.
+const shopStation = (id: string, islandId: string, name: string, icon: string): StationDefinition =>
+  ({ id, islandId, kind: 'shop', name, x: SHOP_SPOT.x, z: SHOP_SPOT.z, icon });
+
+const workStation = (id: string, islandId: string, kind: StationKind, name: string, icon: string, slot: number): StationDefinition => {
+  const spot = stationSlot(slot);
+  return { id, islandId, kind, name, x: spot.x, z: spot.z, icon };
+};
 
 export const STATIONS: StationDefinition[] = [
-  { id: 'starter-shop', islandId: 'starter', kind: 'shop', name: "Farmer's shop", x: S, z: S, icon: '🏪' },
-  { id: 'starter-bench', islandId: 'starter', kind: 'bench', name: 'Construction bench', x: -S, z: S, icon: '🔨' },
+  shopStation('starter-shop', 'starter', 'General Store', '🏪'),
+  workStation('starter-bench', 'starter', 'bench', 'Construction bench', '🔨', 0),
 
-  { id: 'forest-shop', islandId: 'forest', kind: 'shop', name: "Woodcutter's shop", x: -S, z: S, icon: '🪵' },
+  shopStation('forest-shop', 'forest', "Woodworker's Shop", '🪵'),
 
-  { id: 'desert-market', islandId: 'desert', kind: 'market', name: 'Marketplace', x: S, z: S, icon: '🪙' },
-  { id: 'desert-shop', islandId: 'desert', kind: 'shop', name: "Miner's shop", x: -S, z: S, icon: '⛏' },
+  workStation('desert-market', 'desert', 'market', 'Trading Post counters', '🪙', 0),
+  shopStation('desert-shop', 'desert', 'Trading Post', '⛏'),
 
-  { id: 'snow-expedition', islandId: 'snow', kind: 'expedition', name: 'Expedition station', x: S, z: S, icon: '🏕️' },
-  { id: 'snow-shop', islandId: 'snow', kind: 'shop', name: "Explorer's shop", x: -S, z: S, icon: '🎣' },
+  workStation('snow-expedition', 'snow', 'expedition', 'Expedition station', '🏕️', 1),
+  shopStation('snow-shop', 'snow', 'Winter Supply Store', '🎣'),
 
-  { id: 'volcanic-forge', islandId: 'volcanic', kind: 'forge', name: 'Forge', x: S, z: S, icon: '🔥' },
-  { id: 'volcanic-smelter', islandId: 'volcanic', kind: 'smelter', name: 'Smelter', x: -S, z: S, icon: '🪔' },
-  { id: 'volcanic-upgrade', islandId: 'volcanic', kind: 'upgrade', name: 'Upgrade station', x: -S, z: -S, icon: '⚒' },
-  { id: 'volcanic-shop', islandId: 'volcanic', kind: 'shop', name: "Blacksmith's shop", x: S, z: -S, icon: '🧰' },
+  workStation('volcanic-forge', 'volcanic', 'forge', 'Forge', '🔥', 0),
+  workStation('volcanic-smelter', 'volcanic', 'smelter', 'Smelter', '🪔', 1),
+  workStation('volcanic-upgrade', 'volcanic', 'upgrade', 'Upgrade station', '⚒', 2),
+  shopStation('volcanic-shop', 'volcanic', 'Forge Shop', '🧰'),
 
-  { id: 'crystal-altar', islandId: 'crystal', kind: 'altar', name: 'Transformation altar', x: S, z: S, icon: '🔮' },
-  { id: 'crystal-portal', islandId: 'crystal', kind: 'portal', name: 'Portal station', x: -S, z: -S, icon: '🌀' },
-  { id: 'crystal-shop', islandId: 'crystal', kind: 'shop', name: 'Crystal shop', x: -S, z: S, icon: '💎' }
+  workStation('crystal-altar', 'crystal', 'altar', 'Transformation altar', '🔮', 0),
+  workStation('crystal-portal', 'crystal', 'portal', 'Portal station', '🌀', 2),
+  shopStation('crystal-shop', 'crystal', 'Crystal Merchant', '💎')
 ];
 
 export const stationById = (id: string): StationDefinition | undefined => STATIONS.find(station => station.id === id);
