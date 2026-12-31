@@ -227,14 +227,22 @@ restore, navigation, Android project files, any `.github/workflows` file already
 
 ```
 npx tsc --noEmit      clean
-npm test              231/231 pass  (7.1 s)
+npm test              231/231 pass  (~7 s)
 npm run build         68 offline assets, dist/ written
-npm run package       HabitIsland-Batch14.zip
+zip                   248 files, 751 KB  (HabitIsland-Batch14.zip)
 ```
+
+CI on the exact commit in this ZIP: workflow run **52907836513** — **success**, all 11 steps green
+(unzip/validate, Node 22, Java 21, Android SDK, signing key, `Build web app, APK and AAB`, SHA
+fingerprints, artifact upload). Branch `arena/c9f51e56-lmarena`, commit `0b5f584`, PR #7.
 
 The ZIP contains the whole project (sources, native Android project, assets, tests, docs) plus
 `.github/workflows/build-apk.yml`, which installs, builds, tests and uploads the debug APK as a run
-artifact. The separate `extract-project.yml` on disk extracts the ZIP into the repository.
+artifact. The **separate** workflow that unzips the archive into a repository is delivered outside the
+ZIP as `delivery/HabitIsland-Batch14-extract-project.yml` (manual dispatch, takes `archive_path`,
+validates `capacitor.config.ts` / `package.json` / `src`, republishes the extracted tree as an
+artifact). No workflow inside `.github/workflows` of this repository was created or edited for this
+batch.
 
 **Note on CI:** re-running an old workflow run rebuilds that old commit. Use the newest run, or
 *Run workflow* on `main`, to get a build of this batch.
