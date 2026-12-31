@@ -281,5 +281,15 @@ Install the APK from the workflow run (artifact `HabitIsland-signed-debug-APK`),
 3. `.github/workflows/build-apk.yml` — the existing signed-APK pipeline, unchanged, builds the ZIP’s
    Android project and publishes a downloadable installable APK artifact.
 
-The APK workflow run URL and artifact name are reported in the chat message that accompanies this
-report; no APK is claimed to exist until that run has produced it.
+**APK build (verified):** GitHub Actions run
+[53013749969](https://github.com/paularnav49-cloud/Lmarena-/actions/runs/53013749969) on branch
+`arena/c9f51e56-lmarena` completed **successfully** and published the artifact
+`HabitIsland-signed-debug-APK` (4,243,123 bytes). Download it from the run page; it is a signed debug
+build of `1.0.0-beta.12` (versionCode 8).
+
+**Extract workflow note:** GitHub only allows dispatching a `workflow_dispatch` workflow that exists on
+the repository's default branch. `extract-batch19.yml` is committed here and its extraction step calls
+the project's tested `scripts/extract_project.py` (covered by the Python extraction tests, which pass),
+but the dispatch button becomes available once this branch is merged. The ZIP itself was verified
+locally: 290 entries, `package.json` and `src/` at the archive root, no wrapper folder, no `.git`,
+`node_modules`, build output or signing material.
