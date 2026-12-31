@@ -15,6 +15,7 @@ Automated verification in this workspace:
 | `npm run build` | OK — 68 offline assets, cache `habitisland-3754584524cf`, bundle 816.49 kB (228.39 kB gzip) |
 | `npm run measure:scene` | builds the real scene at all three tiers (§8) |
 | `npm run bake:materials` | 28 families × up to 6 maps baked offline (§9) |
+| CI run `build-apk.yml` | **success** — tests + web build + signed APK on the runner (run 52980656118) |
 
 FPS, GPU memory, sharpness at distance, moiré, alpha-foliage edges and real device texture upload are
 **not** claimed as verified here; §10 lists exactly what still needs a phone.
@@ -177,7 +178,26 @@ camera distance; **icon legibility** at 34 px on a small phone; **APK install** 
 phone (§11). `alphaTest` is a hard cutout: it avoids sorting cost but can shimmer at grazing angles on low
 mip levels — a candidate for alpha-to-coverage once it can be checked on a device.
 
-## 11. Files
+## 11. Release notes
+
+- **Version** `1.0.0-beta.11`, `versionCode 7`, `versionName '1.0.0-beta.11'`.
+- **APK:** GitHub Actions run **52980656118**, artifact **`HabitIsland-signed-debug-APK`** (id 18335608622,
+  4,231,516 bytes, built 2026-12-31T14:22Z). Download it from the run page; the sandbox cannot fetch
+  Actions artifacts (blob storage returns EOF), which is a download-path limitation, not a build failure.
+- **Signing identity:** the release keystore secret (`ANDROID_KEYSTORE_BASE64`) arrived **empty** during this
+  session while its password/alias secrets were present, so the workflow now falls back to the historical
+  `DEBUG_KEYSTORE_BASE64` identity that `build-all.yml` has always used (release step "Prepare stable signing
+  key", diagnostics step records lengths only, never values). Installing over a Batch 17 build keeps local
+  saves **only if** that is the same certificate the phone already trusts — verify the fingerprint the
+  workflow prints against the installed app; if it differs, one uninstall is required and local progress is
+  lost. Setting a fresh `ANDROID_KEYSTORE_BASE64` (plus the matching password/alias secrets) restores the
+  original path.
+- **CI fix:** `android-actions/setup-android@v3` failed at its download step on four consecutive runs
+  (2026-12-30) while `dl.google.com` stayed reachable. The release workflow now fetches the pinned
+  `commandlinetools-linux-11076708_latest.zip` itself, installs `platform-tools`, `platforms;android-35`
+  and `build-tools;35.0.0`, and exports `ANDROID_HOME` / `ANDROID_SDK_ROOT` for Gradle.
+
+## 12. Files
 
 **New**
 - `src/features/caustics.ts` — additive shore-caustics ring.
@@ -205,9 +225,10 @@ mip levels — a candidate for alpha-to-coverage once it can be checked on a dev
   assertions updated for the new API (detail terrain material, atlas grass, ocean signature). No test was
   deleted and no old behaviour was re-added just to satisfy a test.
 - `package.json`, `package-lock.json`, `android/app/build.gradle` — version `1.0.0-beta.11`, versionCode 7.
+- `.github/workflows/build-apk.yml` — direct SDK install, signing fallback, length-only diagnostics.
 - `.gitignore`, `scripts/package_project.py` — keep bake output out of git and out of the archive.
 
-## 12. Tests added (`tests/batch18.test.ts`)
+## 13. Tests added (`tests/batch18.test.ts`)
 
 1. Every surface family ships albedo/normal/roughness/height; colour vs linear spaces are correct.
 2. Normals are tangent-space data: `z > 0`, unit length, x/y in range, and real variation between neighbours.
