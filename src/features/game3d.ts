@@ -7,6 +7,7 @@ import { liftPlacement, placeFromInventory } from '../data/inventory';
 import { islandDefinition } from '../data/islands';
 import { reservedTile } from '../data/island';
 import { cropState, farmPlots, nodeState, positionedNodes } from '../data/world';
+import { stationsFor } from '../data/activities';
 import { wireGameWork, type GameWorkApi } from './gamework';
 import { applyLook, clampDistance, smoothingFor, wrapYaw } from './camera';
 import { createDaylight, configureRenderer, createEnvironment, skyColorFor, FOG_COLOR, FOG_NEAR, FOG_FAR, SUN_DIRECTION } from './daylight';
@@ -16,7 +17,7 @@ import { buildPlayer, createMotion, stepMotion, posePlayer, alignToGround, PLAYE
 import { surfaceMaterial, texture, TEXTURE_SIZE, disposeTextures } from './textures';
 import { applyWind, tickWind, WIND_PRESETS } from './wind';
 import { BRIDGE, HOUSE, PLOT, BUSH_BAND, ROCK_BAND, collisionRadius, sceneryTreeSize, treeHeight, unit } from './scale';
-import { createJump, stepJump, tryJump, worldHeight } from './jump';
+import { consumeJump, createJump, createJumpInput, requestJumpInput, stepJump, worldHeight, type JumpInput } from './jump';
 import { canopyOffsets, grassTuftGeometry, irregularRockGeometry } from './vegetation';
 import { STARTER_HOUSE, STARTER_POND, inApproachZone, pruneApproachObstacles, starterHouseYaw, starterObstacles } from './placements';
 import { barrierAt, bridgesFrom, enteredIsland, groundAt, backgroundIslands, relativeCenter, terrainHeight, walkableAt, OCEAN_Y, worldIsland } from '../data/worldmap';
@@ -38,6 +39,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  const theme=islandDefinition(state.islands.activeId)?.theme??'green';
  const palettes:Record<string,number>={green:0x78b66d,forest:0x568a5a,desert:0xc79a58,snow:0xc8d8dd,volcanic:0x64514c,crystal:0x8a79bd,blue:0x74a9c9,orange:0xd89455,white:0xc8d9e2,red:0xb85b4d,purple:0x866fa9};
  const groundColor=palettes[theme]??palettes.green;
+ const BOARD_COLOR:Record<string,number>={shop:0xc2a15a,bench:0x8a6a44,market:0xb98a4a,expedition:0x7fa3b8,forge:0x9d5b40,smelter:0xa2603f,upgrade:0x7d7f95,altar:0x8f7bc4,portal:0x5f8fae};
  const texSize=TEXTURE_SIZE[quality];
  const leafColor=theme==='snow'?0x7fa48f:theme==='desert'?0x8a9450:theme==='volcanic'?0x5a4f45:theme==='crystal'?0x9a7fe0:theme==='forest'?0x3a7a44:0x528c46;
  const sharedWood=surfaceMaterial({kind:'wood',color:0x9a7248,roughness:.78,metalness:.02,repeat:2,size:texSize,envMapIntensity:.7}),
@@ -171,15 +173,52 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    for(let f=0;f<4;f++){const furrow=new THREE.Mesh(new THREE.BoxGeometry(bedRadius*1.7,0.03,0.07),soilMat);furrow.position.set(0,PLOT.soilDepth+.01,-bedRadius*0.55+f*(bedRadius*0.36));group.add(furrow)}const status=cropState(plot);if(plot.crop&&status.state!=='empty'){const ripe=status.state==='ready';const material=plot.crop==='carrot'?carrotMat:plot.crop==='pumpkin'?pumpkinMat:ripe?gold:sprout;const count=ripe?5:Math.max(1,status.stage+1);for(let i=0;i<count;i++){const angle=i/count*Math.PI*2,radius=.24;const stalk=new THREE.Mesh(new THREE.ConeGeometry((plot.crop==='pumpkin'?.11:.06)*1.35,(ripe?.62:.3+status.stage*.08)*1.35,6),material);stalk.position.set(Math.cos(angle)*radius*1.6,(ripe?.42:.2+status.stage*.06),Math.sin(angle)*radius*1.6);stalk.castShadow=true;group.add(stalk)}}group.position.set(px,y+.02,pz);group.userData.workKey=`plot:${plot.id}`;group.userData.workX=px;group.userData.workZ=pz;workGroups.push(group);island.add(group);solids.push({x:px,z:pz,r:bedRadius*0.75});}
  const nodeGeometry={tree:new THREE.CylinderGeometry(.14,.2,1.3,7),deposit:new THREE.IcosahedronGeometry(.5,0),crystal:new THREE.OctahedronGeometry(.42,0),hole:new THREE.CircleGeometry(.55,16),dig:new THREE.SphereGeometry(.42,9,6)};
  for(const node of positionedNodes(state, state.islands.activeId)){const {px,pz,y}=tileSpot(node.x,node.y);const status=nodeState(state,node);const group=new THREE.Group();group.userData.workKey=`${node.islandId}:${node.id}`;group.userData.workX=px;group.userData.workZ=pz;workGroups.push(group);
-   if(node.kind==='tree'){if(status.ready){const trunk=new THREE.Mesh(nodeGeometry.tree,sharedWood);trunk.position.y=.65;group.add(trunk);for(let k=0;k<3;k++){const cone=new THREE.Mesh(new THREE.ConeGeometry(.62-k*.11,.8,6),sharedLeaf);cone.position.y=1.15+k*.34;group.add(cone)}const band=new THREE.Mesh(new THREE.CylinderGeometry(.155,.17,.16,8),gold);band.position.y=.55;group.add(band)}else{const stump=new THREE.Mesh(new THREE.CylinderGeometry(.17,.21,.34,7),sharedWood);stump.position.y=.17;group.add(stump)}}
+   if(node.kind==='tree'){if(status.ready){group.add(buildTree(node.id.length*7+3,2.5,0.16,quality==='low'?0:1));const band=new THREE.Mesh(new THREE.CylinderGeometry(.155,.17,.16,8),gold);band.position.y=.55;group.add(band)}else{const stump=new THREE.Mesh(new THREE.CylinderGeometry(.17,.21,.34,7),sharedWood);stump.position.y=.17;group.add(stump)}}
    else if(node.kind==='deposit'){const rock=new THREE.Mesh(nodeGeometry.deposit,sharedStone);rock.scale.set(1,.72,1);rock.position.y=.3;group.add(rock);if(status.ready){const vein=new THREE.Mesh(new THREE.IcosahedronGeometry(.17,0),gold);vein.position.set(.24,.34,.12);group.add(vein)}}
    else if(node.kind==='crystal'){const glow=new THREE.MeshStandardMaterial({color:0x9fd8ff,emissive:new THREE.Color(0x2b4f8a),emissiveIntensity:.9,roughness:.25});for(let i=0;i<3;i++){const shard=new THREE.Mesh(nodeGeometry.crystal,glow);shard.position.set((i-1)*.24,.34+ i*.06,(i%2)*.12);shard.rotation.y=i*.7;group.add(shard)}}
    else if(node.kind==='hole'){const ice=new THREE.Mesh(nodeGeometry.hole,new THREE.MeshStandardMaterial({color:status.ready?0x1f3f55:0x6f8fa3,roughness:.6}));ice.rotation.x=-Math.PI/2;ice.position.y=.04;group.add(ice)}
+   else if(node.kind==='branch'){for(let i=0;i<3;i++){const stick=new THREE.Mesh(new THREE.CylinderGeometry(.035,.045,.9,5),sharedWood);stick.rotation.z=Math.PI/2.4;stick.rotation.y=i*1.1;stick.position.set(Math.cos(i*2.1)*.12,.1+i*.05,Math.sin(i*2.1)*.12);stick.castShadow=true;group.add(stick)}if(status.ready){const leaf=new THREE.Mesh(new THREE.IcosahedronGeometry(.14,0),sharedLeaf);leaf.position.set(.2,.12,-.1);group.add(leaf)}}
+   else if(node.kind==='bush'){const bush=new THREE.Mesh(new THREE.IcosahedronGeometry(.46,1),sharedLeaf);bush.scale.set(1.1,.8,1.1);bush.position.y=.4;bush.castShadow=true;group.add(bush);if(status.ready){const berryMat=new THREE.MeshStandardMaterial({color:0xb63b52,roughness:.5});for(let i=0;i<5;i++){const berry=new THREE.Mesh(new THREE.IcosahedronGeometry(.055,0),berryMat);berry.position.set(Math.cos(i*1.7)*.34,.42+Math.sin(i*2.3)*.16,Math.sin(i*1.7)*.34);group.add(berry)}}}
+   else if(node.kind==='vein'){const rock=new THREE.Mesh(nodeGeometry.deposit,sharedStone);rock.scale.set(.9,.6,.9);rock.position.y=.26;group.add(rock);if(status.ready){const ore=new THREE.MeshStandardMaterial({color:0x5b7fb5,metalness:.5,roughness:.4});for(let i=0;i<4;i++){const shard=new THREE.Mesh(new THREE.OctahedronGeometry(.11,0),ore);shard.position.set(Math.cos(i*1.6)*.24,.3+i*.05,Math.sin(i*1.6)*.24);group.add(shard)}}}
+   else if(node.kind==='sandstone'){const block=new THREE.Mesh(new THREE.BoxGeometry(.9,.5,.9),new THREE.MeshStandardMaterial({color:0xd8b483,roughness:.95}));block.position.y=.25;block.rotation.y=.3;block.castShadow=true;block.receiveShadow=true;group.add(block);const cap=new THREE.Mesh(new THREE.BoxGeometry(.6,.3,.6),new THREE.MeshStandardMaterial({color:0xcaa271,roughness:.95}));cap.position.set(.1,.62,.05);cap.rotation.y=-.4;cap.castShadow=true;group.add(cap)}
    else {const mound=new THREE.Mesh(nodeGeometry.dig,new THREE.MeshStandardMaterial({color:0xbcc9d3,roughness:1}));mound.scale.set(1,.55,1);mound.position.y=.16;group.add(mound);const post=new THREE.Mesh(new THREE.CylinderGeometry(.03,.03,.5,5),sharedWood);post.position.set(.3,.25,.2);group.add(post)}
    group.position.set(px,y,pz);group.traverse(o=>{if(o instanceof THREE.Mesh){o.castShadow=true;o.receiveShadow=true}});island.add(group);if(node.kind!=='hole')solids.push({x:px,z:pz,r:.4});}
+ for(const station of stationsFor(state.islands.activeId)){
+   const px=station.x,pz=station.z;const y=surfaceAtPoint(px,pz);const group=new THREE.Group();
+   const post=new THREE.Mesh(new THREE.CylinderGeometry(.07,.09,1.1,6),sharedWood);post.position.y=.55;group.add(post);
+   const boardMat=new THREE.MeshStandardMaterial({color:BOARD_COLOR[station.kind]??0x8a6a44,roughness:.8});
+   const board=new THREE.Mesh(new THREE.BoxGeometry(1.05,.62,.09),boardMat);board.position.y=1.15;group.add(board);
+   const icon=new THREE.Mesh(new THREE.IcosahedronGeometry(.11,0),gold);icon.position.set(0,1.15,.08);group.add(icon);
+   const base=new THREE.Mesh(new THREE.CylinderGeometry(.42,.46,.12,12),sharedStone);base.position.y=.06;group.add(base);
+   group.traverse(o=>{if(o instanceof THREE.Mesh){o.castShadow=true;o.receiveShadow=true}});
+   group.position.set(px,y,pz);group.rotation.y=Math.atan2(-px,-pz);
+   group.userData.workKey=`station:${station.id}`;group.userData.workX=px;group.userData.workZ=pz;
+   workGroups.push(group);island.add(group);solids.push({x:px,z:pz,r:.55});
+ }
 
  // Themed perimeter scenery uses fixed safe positions and skips every saved object clearance.
  // Batch 14 section 4: perimeter vegetation uses the metre bands from scale.ts. Trees are 3-12 m
+ /**
+  * Batch 15 §9: canopy-first trees. The canopy is built at its final world height first, then the
+  * trunk is sized so its top sits 25 % into the canopy volume — no gap, no floating crown, one
+  * group, and the trunk is sunk 5 cm into the ground so the island surface never shows daylight.
+  */
+ function buildTree(seed:number,height:number,trunkR:number,detail:number):THREE.Group{
+   const group=new THREE.Group();
+   const blobs=canopyOffsets(height,seed);
+   let lowest=Infinity,highest=-Infinity;
+   for(const blob of blobs){
+     const cluster=new THREE.Mesh(new THREE.IcosahedronGeometry(blob.r,detail),sharedLeaf);
+     cluster.position.set(blob.x,blob.y,blob.z);cluster.scale.set(1.12,0.92,1.12);cluster.castShadow=true;group.add(cluster);
+     lowest=Math.min(lowest,blob.y-blob.r*0.92);highest=Math.max(highest,blob.y+blob.r*0.92);
+   }
+   const canopyHeight=Math.max(0.4,highest-lowest);
+   const trunkTop=lowest+canopyHeight*0.25;
+   const trunkHeight=trunkTop+0.05;
+   const trunk=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*0.72,trunkR,trunkHeight,8),barkMat);
+   trunk.position.y=trunkHeight/2-0.05;trunk.castShadow=true;group.add(trunk);
+   return group;
+ }
  // (trunk + layered canopy), bushes 0.6-1.5 m, rocks 0.3-2 m, and every tree gets its own phase
  // because the wind shader reads world position.
  const candidates=[[-8,-3],[-7,2],[-5,7],[-2,8],[3,8],[7,5],[8,1],[7,-5],[3,-8],[-3,-8],[-8,5],[5,-6],[-5,-5],[0,8]];
@@ -193,14 +232,8 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    if(kind==='tree'){
      const size=sceneryTreeSize(i,theme);
      const height=treeHeight(size,i*7+3);
-     const trunkH=height*0.42,trunkR=Math.max(0.09,height*0.022);
-     const trunk=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*0.72,trunkR,trunkH,8),barkMat);trunk.position.y=trunkH/2;trunk.castShadow=true;prop.add(trunk);
-     const canopy=new THREE.Group();canopy.position.y=trunkH*0.92;
-     for(const blob of canopyOffsets(height, i*13+5)){
-       const cluster=new THREE.Mesh(new THREE.IcosahedronGeometry(blob.r,quality==='low'?0:1),sharedLeaf);
-       cluster.position.set(blob.x,blob.y-trunkH*0.92,blob.z);cluster.scale.set(1.1,0.9,1.1);cluster.castShadow=true;canopy.add(cluster);
-     }
-     prop.add(canopy);
+     const tree=buildTree(i*13+5,height,Math.max(0.09,height*0.022),quality==='low'?0:1);
+     prop.add(tree);
      solids.push({x:px,z:pz,r:collisionRadius('tree',height)});
    }else if(kind==='bush'){
      const h=BUSH_BAND.min+unit(i*3+1)*(BUSH_BAND.max-BUSH_BAND.min);
@@ -310,7 +343,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  // Batch 13: rounded cyan humanoid, 1.80 m tall, posed by the procedural animation rig.
  const rig=buildPlayer(quality);const player=rig.root;scene.add(player);
  const motionState=createMotion();
- let jumpState=createJump();
+ let jumpState=createJump();let jumpInput:JumpInput=createJumpInput();
  const contact=new THREE.Mesh(new THREE.CircleGeometry(PLAYER_SPEC.radius*1.15,20),new THREE.MeshBasicMaterial({color:0x11240d,transparent:true,opacity:.34,depthWrite:false}));contact.rotation.x=-Math.PI/2;scene.add(contact);const placementGhost=new THREE.Mesh(new THREE.CylinderGeometry(.38,.38,.05,20),new THREE.MeshBasicMaterial({color:0x35e58a,transparent:true,opacity:.66,depthWrite:false}));placementGhost.visible=false;scene.add(placementGhost);let placementIsValid=false,previewTile={x:0,y:0};const petSpot={x:0,y:0,valid:false};
 
  let gameState=state;const mutate=(fn:(s:AppState)=>AppState)=>{gameState=fn(gameState);update(fn)};let x=0,z=0,yaw=0,camYaw=0,camPitch=.19,camPitchTarget=.19,camDist=6.6,stickX=0,stickY=0,active=false,frame=0,last=0,selected:string|undefined,interaction:string|undefined;try{const v=JSON.parse(localStorage.getItem(savedKey(state.islands.activeId))||'{}');x=Number.isFinite(v.x)?v.x:0;z=Number.isFinite(v.z)?v.z:0;yaw=Number.isFinite(v.yaw)?v.yaw:0;camYaw=Number.isFinite(v.camYaw)?v.camYaw:0;camPitch=Number.isFinite(v.camPitch)?v.camPitch:.19;camPitchTarget=camPitch}catch{}
@@ -350,7 +383,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
 
  inv.addEventListener('click',e=>{const b=(e.target as Element).closest<HTMLButtonElement>('[data-entry]');if(!b)return;selected=b.dataset.entry;renderInventory();placementGhost.visible=true;root.querySelector('.game-place-controls')?.classList.add('show')});let highlighted:THREE.Group|undefined;const raycaster=new THREE.Raycaster();const ndc=new THREE.Vector2();canvas.addEventListener('dblclick',e=>{ndc.x=e.offsetX/canvas.clientWidth*2-1;ndc.y=-(e.offsetY/canvas.clientHeight)*2+1;raycaster.setFromCamera(ndc,camera);raycaster.far=Infinity;const workHit=raycaster.intersectObjects(workGroups,true)[0];if(workHit){let node:THREE.Object3D|undefined=workHit.object;while(node&&!node.userData.workKey)node=node.parent??undefined;const key=node?.userData.workKey as string|undefined;const wx=(node?.userData.workX as number|undefined)??0;const wz=(node?.userData.workZ as number|undefined)??0;if(key&&Math.hypot(x-wx,z-wz)<3.4){interaction=undefined;workApiRef.interact(key);return}}const hit=raycaster.intersectObjects([...placementGroups.values()],true)[0];let object=hit?.object as THREE.Object3D|undefined;while(object&&!object.userData.placementId)object=object.parent??undefined;const id=object?.userData.placementId as string|undefined,group=id?placementGroups.get(id):undefined;if(!group||Math.hypot(x-group.position.x,z-group.position.z)>2.6)return;if(highlighted)highlighted.traverse(o=>{if(o instanceof THREE.Mesh){const m=o.material;if(!Array.isArray(m)&&m instanceof THREE.MeshStandardMaterial)m.emissive.setHex(0)}});highlighted=group;group.traverse(o=>{if(o instanceof THREE.Mesh){const m=o.material;if(!Array.isArray(m)&&m instanceof THREE.MeshStandardMaterial)m.emissive.setHex(0x254c18)}});interaction=id;const picked=gameState.islands.layouts[gameState.islands.activeId]?.find(q=>q.id===id);const pickedName=picked?catalogueItem(picked.itemId)?.name:'Object';const menuTitle=hud.querySelector<HTMLElement>('.game-menu strong');if(menuTitle)menuTitle.textContent=pickedName??'Object';hud.querySelector('.game-menu')?.classList.add('show')});
  const action=(e:Event)=>{const b=(e.target as Element).closest<HTMLElement>('[data-game-action]');if(!b)return;const a=b.dataset.gameAction;if(a==='exit')exit();if(a==='camera-reset'){camYaw=wrapYaw(yaw);camPitch=.19;camPitchTarget=.19;camDist=6.6}if(a==='quality'){saveQuality(nextQuality(quality));if(restart){restart();return}}
- if(a==='jump'){jumpState=tryJump(jumpState);return}if(a==='inventory-toggle')inv.classList.toggle('is-collapsed');if(a==='help'){const t=root.querySelector('.game-tutorial');t?.classList.remove('is-hidden');window.setTimeout(()=>t?.classList.add('is-hidden'),5500)}if(a==='pet-cancel'){selectedPet=undefined;root.querySelector('.game-pet-controls')?.classList.remove('show')}if(a==='pet-confirm'&&selectedPet&&petSpot.valid){const petId=selectedPet,tx=petSpot.x,ty=petSpot.y;mutate(s=>placePetAt(s,petId,tx,ty));const oldPet=petGroups.get(petId);if(oldPet)island.remove(oldPet);solids.splice(0,solids.length,...solids.filter(q=>!oldPet||Math.hypot(q.x-oldPet.position.x,q.z-oldPet.position.z)>.05));addPetModel(petId,tx,ty);selectedPet=undefined;root.querySelector('.game-pet-controls')?.classList.remove('show')}if(a==='cancel-place'){selected=undefined;placementGhost.visible=false;renderInventory();root.querySelector('.game-place-controls')?.classList.remove('show')}if(a==='place'&&selected){const entry=gameState.inventory.find(q=>q.id===selected);if(entry&&placementIsValid){const newPlacement:IslandPlacement={id:`game-${Date.now()}`,itemId:entry.itemId,inventoryId:entry.id,x:previewTile.x,y:previewTile.y,placedAt:new Date().toISOString()};mutate(s=>placeFromInventory(s,entry.id,previewTile.x,previewTile.y));
+ if(a==='jump'){jumpInput=requestJumpInput(jumpInput,performance.now());return}if(a==='inventory-toggle')inv.classList.toggle('is-collapsed');if(a==='help'){const t=root.querySelector('.game-tutorial');t?.classList.remove('is-hidden');window.setTimeout(()=>t?.classList.add('is-hidden'),5500)}if(a==='pet-cancel'){selectedPet=undefined;root.querySelector('.game-pet-controls')?.classList.remove('show')}if(a==='pet-confirm'&&selectedPet&&petSpot.valid){const petId=selectedPet,tx=petSpot.x,ty=petSpot.y;mutate(s=>placePetAt(s,petId,tx,ty));const oldPet=petGroups.get(petId);if(oldPet)island.remove(oldPet);solids.splice(0,solids.length,...solids.filter(q=>!oldPet||Math.hypot(q.x-oldPet.position.x,q.z-oldPet.position.z)>.05));addPetModel(petId,tx,ty);selectedPet=undefined;root.querySelector('.game-pet-controls')?.classList.remove('show')}if(a==='cancel-place'){selected=undefined;placementGhost.visible=false;renderInventory();root.querySelector('.game-place-controls')?.classList.remove('show')}if(a==='place'&&selected){const entry=gameState.inventory.find(q=>q.id===selected);if(entry&&placementIsValid){const newPlacement:IslandPlacement={id:`game-${Date.now()}`,itemId:entry.itemId,inventoryId:entry.id,x:previewTile.x,y:previewTile.y,placedAt:new Date().toISOString()};mutate(s=>placeFromInventory(s,entry.id,previewTile.x,previewTile.y));
 addPlacement(newPlacement);placementGhost.visible=false;selected=undefined;renderInventory();root.querySelector('.game-place-controls')?.classList.remove('show')}}if(a==='work-toggle'){if(workApiRef.isOpen())workApiRef.close();else workApiRef.open();interaction=workApiRef.isOpen()?'work':interaction;return}
  if(a==='resume'){hud.querySelector('.game-menu')?.classList.remove('show');interaction=undefined;if(highlighted)highlighted.traverse(o=>{if(o instanceof THREE.Mesh&&o.material instanceof THREE.MeshStandardMaterial)o.material.emissive.setHex(0)});highlighted=undefined}if(a==='relocate'||a==='remove'){const p=(gameState.islands.layouts[gameState.islands.activeId]??[]).find(q=>q.id===interaction);if(p){mutate(s=>liftPlacement(s,p.id));const oldGroup=placementGroups.get(p.id);if(oldGroup){island.remove(oldGroup);placementGroups.delete(p.id)}const oldX=(p.x-3.5)*1.25,oldZ=(p.y-3.5)*1.25;for(let i=solids.length-1;i>=0;i--)if(Math.hypot(solids[i].x-oldX,solids[i].z-oldZ)<.06)solids.splice(i,1);hud.querySelector('.game-menu')?.classList.remove('show');interaction=undefined;selected=undefined;highlighted=undefined;renderInventory()}}};hud.addEventListener('click',action);
  // Batch 12: the work drawer, proximity prompt and toasts live inside this same landscape viewer.
@@ -371,7 +404,7 @@ addPlacement(newPlacement);placementGhost.visible=false;selected=undefined;rende
    const arrived=enteredIsland(gameState,x,z);if(arrived)switchIsland(arrived);
    const lockedHere=barrierAt(gameState,x,z);if(lockedHere)openLockedDialog(lockedHere);else armedBarrier=undefined}if(!Number.isFinite(x)||!Number.isFinite(z)){x=0;z=0}let ground=groundAt(gameState,x,z);if(!ground.walkable&&ground.blocked!=='locked'){const away=Math.hypot(x,z)||1;const pull=Math.max(0,away-0.9)/away;x*=pull;z*=pull;ground=groundAt(gameState,x,z)}
  const groundY=ground.y;if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(groundY)){x=0;z=0;jumpState=createJump()}
- jumpState=stepJump(jumpState,dt);const playerY=worldHeight(jumpState,groundY);stepMotion(motionState,dt,{moving,magnitude,speed,turnRate,airborne:jumpState.airborne});posePlayer(rig,motionState,dt);
+ const jumpNow=performance.now();const consumed=consumeJump(jumpInput,jumpState,jumpNow,!jumpState.airborne);jumpState=consumed.jump;jumpInput=consumed.input;jumpState=stepJump(jumpState,dt);const playerY=worldHeight(jumpState,groundY);stepMotion(motionState,dt,{moving,magnitude,speed,turnRate,airborne:jumpState.airborne});posePlayer(rig,motionState,dt);
  const fwdX=Math.sin(yaw),fwdZ=Math.cos(yaw),sideX=Math.cos(yaw),sideZ=-Math.sin(yaw);
  const slopeAhead=groundAt(gameState,x+fwdX*.35,z+fwdZ*.35).y,slopeBehind=groundAt(gameState,x-fwdX*.35,z-fwdZ*.35).y;
  const slopeRight=groundAt(gameState,x+sideX*.35,z+sideZ*.35).y,slopeLeft=groundAt(gameState,x-sideX*.35,z-sideZ*.35).y;

@@ -22,7 +22,9 @@ uniform float uWindSpeed;
 
 const WIND_SWAY = `
   float windPhase = modelMatrix[3][0] * 0.42 + modelMatrix[3][2] * 0.31;
-  float windMask = max(0.0, transformed.y - uWindBase);
+  // Batch 15 §14: the sway mask is clamped so no canopy can travel further than 2x a trunk radius
+  // (0.05 m/m x 1.6 m = 0.08 m, under the 0.18 m limit for the thinnest trunk) and can never detach.
+  float windMask = clamp(transformed.y - uWindBase, 0.0, 1.6);
   float windWave = sin(uWindTime * uWindSpeed + windPhase) * 0.6
                  + sin(uWindTime * uWindSpeed * 1.7 + windPhase * 1.9) * 0.4;
   transformed.x += windWave * windMask * uWindStrength;

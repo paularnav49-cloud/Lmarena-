@@ -71,7 +71,9 @@ export function checkEconomy(rewards: RewardState): EconomyCheck {
 
 /** Repairs a state that violates the invariant instead of throwing it away. */
 export function repairEconomy(rewards: RewardState): RewardState {
-  const lifetime = Math.max(safe(rewards.xpLifetime, safe(rewards.xp)), 0);
+  // Available can never exceed lifetime; when the two disagree after a partial migration the higher
+  // number wins so no earned XP is ever discarded.
+  const lifetime = Math.max(safe(rewards.xpLifetime, safe(rewards.xp)), safe(rewards.xpAvailable, 0), 0);
   const available = Math.max(0, Math.min(safe(rewards.xpAvailable, safe(rewards.xp)), lifetime));
   if (lifetime === rewards.xpLifetime && available === rewards.xpAvailable && rewards.xp === available) return rewards;
   return { ...rewards, xp: available, xpAvailable: available, xpLifetime: lifetime };

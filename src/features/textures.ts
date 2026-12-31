@@ -50,7 +50,18 @@ const PALETTES: Record<TextureKind, Palette> = {
   grain: { base: '#808080', dark: '#6a6a6a', light: '#969696', accent: '#7c7c7c' }
 };
 
-export const TEXTURE_SIZE: Record<Quality, number> = { low: 128, medium: 256, high: 512 };
+// Batch 15 §12: deeper source textures per tier, each with a hard memory ceiling. The generator
+// writes a single albedo map per surface, so the estimate is size² × 4 bytes × mipmap headroom.
+export const TEXTURE_SIZE: Record<Quality, number> = { low: 256, medium: 512, high: 1024 };
+export const TEXTURE_BUDGET_MB: Record<Quality, number> = { low: 48, medium: 96, high: 160 };
+const MIP_FACTOR = 1.34;
+export const textureMemoryMb = (size: number, count: number): number => (size * size * 4 * MIP_FACTOR * Math.max(0, count)) / (1024 * 1024);
+/** Largest tier size that keeps `count` cached surfaces inside the tier's ceiling. */
+export function budgetedTextureSize(quality: Quality, count: number): number {
+  let size = TEXTURE_SIZE[quality];
+  while (size > 128 && textureMemoryMb(size, count + 1) > TEXTURE_BUDGET_MB[quality]) size /= 2;
+  return size;
+}
 
 function paint(kind: TextureKind, size: number, seed: number): HTMLCanvasElement {
   const canvas = document.createElement('canvas');

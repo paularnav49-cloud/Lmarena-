@@ -58,10 +58,10 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
   const geometries: THREE.BufferGeometry[] = [];
   const material = new THREE.MeshPhysicalMaterial({
     color: PLAYER_SPEC.color,
-    roughness: 0.52,
+    roughness: 0.6,
     metalness: 0.02,
     // Reduced gloss: a soft satin highlight instead of a plastic mannequin.
-    clearcoat: 0.22,
+    clearcoat: 0.12,
     clearcoatRoughness: 0.42,
     envMapIntensity: 0.9,
     bumpMap: texture('grain', 128, 4) ?? null,

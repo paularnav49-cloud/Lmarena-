@@ -58,6 +58,7 @@ export function emptyWork(): WorldWork {
     nodes: {},
     expeditions: [],
     energy: 3,
+    energyAt: new Date().toISOString(),
     habitBoosts: {},
     habitEnergy: {},
     counts: { planted: 0, harvested: 0, gathered: 0, crafted: 0, traded: 0, transformed: 0 }

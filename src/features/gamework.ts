@@ -101,6 +101,8 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
   let position = { x: 0, z: 0 };
   let toastTimer = 0;
   let tab: PanelTab = 'directory';
+  // Batch 15 §4: rapid taps on the same control collapse into one action.
+  let lastTap = { key: '', at: 0 };
 
   const isOpen = (): boolean => drawer?.dataset.open === 'true';
 
@@ -175,6 +177,13 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
 
   const interact = (key: string): void => {
     const state = options.getState();
+    if (key.startsWith('station:')) {
+      // Stations are directories: opening one never grants anything.
+      tab = 'directory';
+      setOpen(true);
+      toast('Choose an activity from the directory, then perform it here.');
+      return;
+    }
     if (key.startsWith('plot:')) {
       const plotId = key.slice(5);
       const plot = farmPlots(state, state.islands.activeId).find(entry => entry.id === plotId);
@@ -222,6 +231,10 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
     event.preventDefault();
     event.stopPropagation();
     const dataset = element.dataset;
+    const tapKey = `${action}|${dataset.id ?? ''}|${dataset.target ?? dataset.panel ?? ''}`;
+    const tapNow = performance.now();
+    if (tapKey === lastTap.key && tapNow - lastTap.at < 220) return;
+    lastTap = { key: tapKey, at: tapNow };
     const state = options.getState();
     switch (action) {
       case 'work-tab': tab = (dataset.panel ?? 'directory') as PanelTab; refresh(); return;

@@ -45,7 +45,7 @@ export const TOOLS: ToolDefinition[] = [
   tool('rod.basic', 'Fishing Rod', 'rod', 'snow', 0, 500, '🎣', 'Fish through an ice hole'),
   tool('drill.basic', 'Ice Drill', 'drill', 'snow', 0, 750, '🪛', 'Open ice-cave expeditions'),
   tool('shovel.excavation', 'Excavation Shovel', 'shovel', 'snow', 1, 1000, '🪏', 'Dig excavation sites'),
-  tool('rod.advanced', 'Advanced Fishing Rod', 'rod', 'snow', 2, 1500, '🎣', 'Wider bite window, +1 fish'),
+  tool('rod.advanced', 'Advanced Fishing Rod', 'rod', 'snow', 2, 2500, '🎣', 'Wider bite window, +1 fish'),
   // Volcanic — crafting and upgrading
   tool('craft.hammer', 'Crafting Hammer', 'craft', 'volcanic', 0, 800, '🔨', 'Craft recipes at the forge'),
   tool('tongs.basic', 'Forging Tongs', 'tongs', 'volcanic', 0, 1000, '🔥', 'Smelt ore into ingots'),
@@ -101,16 +101,20 @@ export function equipTool(state: AppState, id: ToolId): AppState {
 
 /** The free Basic Hoe is granted once, lazily, so no player can be locked out of the loop (§8.5). */
 export function ensureStarterTool(state: AppState, now = new Date()): AppState {
-  if (ownsTool(state, 'hoe.basic')) return state;
-  const record: ToolRecord = { id: 'hoe.basic', islandId: 'starter', tier: 0, purchasedAt: now.toISOString() };
-  return {
-    ...state,
-    tools: {
-      ...state.tools,
-      owned: { ...state.tools.owned, 'hoe.basic': record },
-      equipped: { ...state.tools.equipped, hoe: 'hoe.basic' }
-    }
-  };
+  // Batch 15: the free starter kit is the hoe and the watering can, so a brand-new player can sow
+  // and water without spending XP. Every other tool must be bought.
+  const owned = { ...state.tools.owned };
+  const equipped = { ...state.tools.equipped };
+  if (!ownsTool(state, 'hoe.basic')) {
+    owned['hoe.basic'] = { id: 'hoe.basic', islandId: 'starter', tier: 0, purchasedAt: now.toISOString() };
+    equipped.hoe = 'hoe.basic';
+  }
+  if (!ownsTool(state, 'can.basic')) {
+    owned['can.basic'] = { id: 'can.basic', islandId: 'starter', tier: 0, purchasedAt: now.toISOString() };
+    equipped.can = 'can.basic';
+  }
+  if (owned['hoe.basic'] === state.tools.owned['hoe.basic'] && owned['can.basic'] === state.tools.owned['can.basic']) return state;
+  return { ...state, tools: { ...state.tools, owned, equipped } };
 }
 
 export interface ToolPurchaseResult { state: AppState; ok: boolean; message: string; }

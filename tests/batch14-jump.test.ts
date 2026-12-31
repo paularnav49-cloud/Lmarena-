@@ -78,7 +78,10 @@ test('height never goes below the ground, even on a very long frame', () => {
 test('the game loop wires the jump to one button, ground tracking and the animation', () => {
   const game = source('src/features/game3d.ts');
   assert.match(game, /from '\.\/jump'/);
-  assert.match(game, /jumpState=tryJump\(jumpState\)/, 'the jump action is refused while airborne');
+  // Batch 15 §10: the button only queues a press (120 ms buffer / 80 ms coyote) and the loop is the
+  // single writer that turns it into a jump, so being airborne still refuses a second jump.
+  assert.match(game, /jumpInput=requestJumpInput\(jumpInput,performance\.now\(\)\)/, 'one button queues one press');
+  assert.match(game, /consumeJump\(jumpInput,jumpState,jumpNow,!jumpState\.airborne\)/, 'the loop is the only writer');
   assert.match(game, /stepJump\(jumpState,\s*dt\)/, 'physics advances once per frame');
   assert.match(game, /worldHeight\(jumpState,\s*groundY\)/, 'the character is placed on the surface under it');
   assert.match(game, /airborne:\s*jumpState\.airborne/, 'the animation knows it is in the air');

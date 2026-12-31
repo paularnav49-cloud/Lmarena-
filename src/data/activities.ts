@@ -79,14 +79,14 @@ const activity = (definition: ActivityDef): ActivityDef => definition;
 export const ACTIVITIES: ActivityDef[] = [
   // ---------------------------------------------------------------- Starter: farming + construction
   activity({ id: 'sow', name: 'Sow a seed', islandId: 'starter', stationId: 'starter-shop', target: { kind: 'plot' }, requires: [], energy: 0, seconds: 1.5, xp: 5, coins: 0, cost: { wheat: 0 }, hint: 'Choose a seed and plant it in a free plot' }),
-  activity({ id: 'water', name: 'Water the plot', islandId: 'starter', stationId: 'starter-shop', target: { kind: 'plot' }, requires: [], energy: 0, seconds: 1.2, xp: 3, coins: 0, dailyCap: 6, hint: 'A planted plot needs water before it grows' }),
-  activity({ id: 'harvest', name: 'Harvest the crop', islandId: 'starter', stationId: 'starter-shop', target: { kind: 'plot' }, requires: ['sickle.basic', 'hoe.basic'], energy: 1, seconds: 2, xp: 15, coins: 8, dynamic: 'crop', hint: 'Only a ripe crop can be harvested' }),
+  activity({ id: 'water', name: 'Water the plot', islandId: 'starter', stationId: 'starter-shop', target: { kind: 'plot' }, requires: ['can.basic'], energy: 0, seconds: 1.2, xp: 3, coins: 0, dailyCap: 6, hint: 'A planted plot needs water before it grows' }),
+  activity({ id: 'harvest', name: 'Harvest the crop', islandId: 'starter', stationId: 'starter-shop', target: { kind: 'plot' }, requires: ['sickle.basic', 'hoe.basic', 'hoe.advanced'], energy: 1, seconds: 2, xp: 15, coins: 8, dynamic: 'crop', hint: 'Only a ripe crop can be harvested' }),
   activity({ id: 'construct', name: 'Frame assembly', islandId: 'starter', stationId: 'starter-bench', target: { kind: 'station' }, requires: ['hammer.basic'], energy: 1, seconds: 3, xp: 20, coins: 12, cost: { wood: 4 }, gains: { plank: 1 }, dailyCap: 10, hint: 'Turns 4 timber into 1 plank at the bench' }),
 
   // ---------------------------------------------------------------- Forest: woodcutting + gathering
   activity({ id: 'branches', name: 'Collect fallen branches', islandId: 'forest', stationId: 'forest-shop', target: { kind: 'node', nodeKind: 'branch' }, requires: [], energy: 0, seconds: 1, xp: 10, coins: 3, gains: { branch: 2 }, dailyCap: 12, hint: 'Tool-free: the safest way to earn the first XP' }),
   activity({ id: 'chop', name: 'Chop the tree', islandId: 'forest', stationId: 'forest-shop', target: { kind: 'node', nodeKind: 'tree' }, requires: ['axe.basic', 'axe.iron', 'axe.advanced'], energy: 1, seconds: 4, xp: 20, coins: 6, gains: { wood: 4 }, dynamic: 'node', hint: 'Three timed swings; the stump regrows later' }),
-  activity({ id: 'forage', name: 'Gather berries', islandId: 'forest', stationId: 'forest-shop', target: { kind: 'node', nodeKind: 'bush' }, requires: [], energy: 0, seconds: 2, xp: 8, coins: 2, gains: { berry: 2 }, dailyCap: 10, hint: 'A basket doubles the yield' }),
+  activity({ id: 'forage', name: 'Gather berries', islandId: 'forest', stationId: 'forest-shop', target: { kind: 'node', nodeKind: 'bush' }, requires: ['basket.basic'], energy: 0, seconds: 2, xp: 8, coins: 2, gains: { berry: 2 }, dailyCap: 10, hint: 'A basket doubles the yield' }),
 
   // ---------------------------------------------------------------- Desert: mining + trading
   activity({ id: 'mine-rock', name: 'Mine the rock deposit', islandId: 'desert', stationId: 'desert-shop', target: { kind: 'node', nodeKind: 'deposit' }, requires: ['pickaxe.basic', 'pickaxe.iron', 'pickaxe.advanced'], energy: 1, seconds: 3.5, xp: 25, coins: 5, gains: { stone: 3 }, hint: 'Stone for construction and smelting' }),
@@ -97,17 +97,17 @@ export const ACTIVITIES: ActivityDef[] = [
 
   // ---------------------------------------------------------------- Snow: ice fishing + excavation
   activity({ id: 'fish', name: 'Ice fishing', islandId: 'snow', stationId: 'snow-shop', target: { kind: 'node', nodeKind: 'hole' }, requires: ['rod.basic', 'rod.advanced'], energy: 1, seconds: 3, xp: 30, coins: 6, dynamic: 'node', hint: 'Cast, wait for the bite, strike inside the window' }),
-  activity({ id: 'excavate', name: 'Excavate the site', islandId: 'snow', stationId: 'snow-shop', target: { kind: 'node', nodeKind: 'dig' }, requires: ['shovel.excavation'], energy: 1, seconds: 5, xp: 35, coins: 4, gains: { stone: 2, ice: 1 }, hint: 'Ice and stone for crafting' }),
+  activity({ id: 'excavate', name: 'Excavate the site', islandId: 'snow', stationId: 'snow-shop', target: { kind: 'node', nodeKind: 'dig' }, requires: ['shovel.excavation', 'drill.basic'], energy: 1, seconds: 5, xp: 35, coins: 4, gains: { stone: 2, ice: 1 }, hint: 'Ice and stone for crafting' }),
   activity({ id: 'expedition', name: 'Claim the expedition', islandId: 'snow', stationId: 'snow-expedition', target: { kind: 'expedition' }, requires: [], energy: 0, seconds: 0, xp: 60, coins: 25, dynamic: 'expedition', dailyCap: 1, hint: 'Finish every objective, then claim at the station' }),
 
   // ---------------------------------------------------------------- Volcanic: crafting + upgrading
-  activity({ id: 'craft', name: 'Craft a recipe', islandId: 'volcanic', stationId: 'volcanic-forge', target: { kind: 'station' }, requires: ['craft.hammer'], energy: 2, seconds: 3, xp: 40, coins: 10, dailyCap: 10, hint: 'Ingredients are consumed exactly once' }),
+  activity({ id: 'craft', name: 'Craft a recipe', islandId: 'volcanic', stationId: 'volcanic-forge', target: { kind: 'station' }, requires: ['craft.hammer', 'toolkit.smith'], energy: 2, seconds: 3, xp: 40, coins: 10, dailyCap: 10, hint: 'Ingredients are consumed exactly once' }),
   activity({ id: 'smelt', name: 'Smelt an ingot', islandId: 'volcanic', stationId: 'volcanic-smelter', target: { kind: 'station' }, requires: ['tongs.basic'], energy: 1, seconds: 4, xp: 35, coins: 8, cost: { ore: 2, stone: 1 }, gains: { ingot: 1 }, dailyCap: 12, hint: '2 ore + 1 stone becomes 1 ingot' }),
   activity({ id: 'upgrade-tool', name: 'Upgrade a tool', islandId: 'volcanic', stationId: 'volcanic-upgrade', target: { kind: 'station' }, requires: ['hammer.advanced'], energy: 2, seconds: 5, xp: 50, coins: 0, cost: { ingot: 2, crystal: 2 }, dailyCap: 3, hint: 'Upgrades a basic tool to its iron tier' }),
 
   // ---------------------------------------------------------------- Crystal: transformation + exploration
   activity({ id: 'extract', name: 'Extract crystal', islandId: 'crystal', stationId: 'crystal-shop', target: { kind: 'node', nodeKind: 'crystal' }, requires: ['extractor.basic', 'extractor.advanced'], energy: 1, seconds: 4, xp: 60, coins: 8, dynamic: 'node', hint: 'The richest XP in the game' }),
-  activity({ id: 'transform', name: 'Transform at the altar', islandId: 'crystal', stationId: 'crystal-altar', target: { kind: 'station' }, requires: ['tool.transform'], energy: 1, seconds: 4, xp: 45, coins: 15, cost: { crystal: 2, ice: 1 }, gains: { shard: 1 }, dailyCap: 10, hint: '2 crystal + 1 ice becomes 1 shard' }),
+  activity({ id: 'transform', name: 'Transform at the altar', islandId: 'crystal', stationId: 'crystal-altar', target: { kind: 'station' }, requires: ['tool.transform', 'toolkit.crystal'], energy: 1, seconds: 4, xp: 45, coins: 15, cost: { crystal: 2, ice: 1 }, gains: { shard: 1 }, dailyCap: 10, hint: '2 crystal + 1 ice becomes 1 shard' }),
   activity({ id: 'portal', name: 'Activate a portal', islandId: 'crystal', stationId: 'crystal-portal', target: { kind: 'station' }, requires: ['extractor.advanced'], energy: 0, seconds: 2, xp: 0, coins: 0, cost: { shard: 1 }, hint: 'Opens permanent fast travel to another island' })
 ];
 

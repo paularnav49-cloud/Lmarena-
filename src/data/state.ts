@@ -27,7 +27,7 @@ export function defaultState(): AppState {
     island: { name: 'Evergreen Isle', layout: [] },
     islands: defaultIslandProgress(),
     preferences: { motion: 'gentle', theme: 'system', remindersEnabled: false, reminderTime: '20:00', reminderTimes: {} },
-    habits: [], completions: [], rewards: defaultRewards(), tools: { owned: { 'hoe.basic': { id: 'hoe.basic', islandId: 'starter', tier: 0, purchasedAt: startedAt } }, equipped: { hoe: 'hoe.basic' }, purchases: [] }, inventory: [], purchases: [], pets: { owned: [], placements: {} }, world: { upgrades: { starter: 1 }, weather: 'sunshine', dayNightAuto: false, phase: 'day', work: { ...emptyWork(), farm: defaultFarm() } }, achievements: { claimed: [] }, missions: { date: localDate(), claimed: [] }
+    habits: [], completions: [], rewards: defaultRewards(), tools: { owned: { 'hoe.basic': { id: 'hoe.basic', islandId: 'starter', tier: 0, purchasedAt: startedAt }, 'can.basic': { id: 'can.basic', islandId: 'starter', tier: 0, purchasedAt: startedAt } }, equipped: { hoe: 'hoe.basic', can: 'can.basic' }, purchases: [] }, inventory: [], purchases: [], pets: { owned: [], placements: {} }, world: { upgrades: { starter: 1 }, weather: 'sunshine', dayNightAuto: false, phase: 'day', work: { ...emptyWork(), farm: defaultFarm() } }, achievements: { claimed: [] }, missions: { date: localDate(), claimed: [] }
   };
 }
 
@@ -321,15 +321,17 @@ function sanitizeTools(value: unknown): AppState['tools'] {
     const definition = TOOLS.find(entry => entry.id === purchase.toolId)!;
     owned[definition.id] = { id: definition.id, islandId: definition.islandId, tier: definition.tier, purchasedAt: purchase.at };
   }
-  if (!owned['hoe.basic']) {
-    owned['hoe.basic'] = { id: 'hoe.basic', islandId: 'starter', tier: 0, purchasedAt: new Date().toISOString() };
-  }
+  // Batch 15 starter kit: the hoe and the watering can, so a fresh save can farm immediately.
+  const stamped = new Date().toISOString();
+  if (!owned['hoe.basic']) owned['hoe.basic'] = { id: 'hoe.basic', islandId: 'starter', tier: 0, purchasedAt: stamped };
+  if (!owned['can.basic']) owned['can.basic'] = { id: 'can.basic', islandId: 'starter', tier: 0, purchasedAt: stamped };
   if (!equipped.hoe) equipped.hoe = 'hoe.basic';
+  if (!equipped.can) equipped.can = 'can.basic';
   return { owned, equipped, purchases };
 }
 
 export function sanitizeState(value: unknown, history?: unknown): AppState | null {
-  if (!isRecord(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== 5 && value.version !== SCHEMA_VERSION) || !isRecord(value.profile) || !isRecord(value.island) || !isRecord(value.preferences) || !Array.isArray(value.habits)) return null;
+  if (!isRecord(value) || (value.version !== 1 && value.version !== 2 && value.version !== 3 && value.version !== 4 && value.version !== 5 && value.version !== 6 && value.version !== SCHEMA_VERSION) || !isRecord(value.profile) || !isRecord(value.island) || !isRecord(value.preferences) || !Array.isArray(value.habits)) return null;
   const base = defaultState();
   const ids = new Set<string>();
   const habits: Habit[] = [];

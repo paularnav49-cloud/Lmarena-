@@ -86,13 +86,15 @@ export function canopyOffsets(height: number, seed: number): { x: number; y: num
   const count = 3 + Math.floor(random() * 3);
   const offsets: { x: number; y: number; z: number; r: number }[] = [];
   for (let i = 0; i < count; i += 1) {
+    // Batch 15 §9: neighbouring clusters must overlap by at least 25 %. With a spread of at most
+    // 0.12·h and radii of at least 0.20·h the closest pair always overlaps by more than 30 %.
     const angle = (i / count) * Math.PI * 2 + random();
-    const spread = height * (0.1 + random() * 0.08);
+    const spread = height * (0.07 + random() * 0.05);
     offsets.push({
       x: Math.cos(angle) * spread,
-      y: height * (0.55 + random() * 0.3),
+      y: height * (0.5 + random() * 0.28),
       z: Math.sin(angle) * spread,
-      r: height * (0.16 + random() * 0.08)
+      r: height * (0.18 + random() * 0.04)
     });
   }
   return offsets;

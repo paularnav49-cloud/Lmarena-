@@ -32,9 +32,10 @@ test('every texture is generated on a canvas from a deterministic seed, never fe
 });
 
 test('texture resolution follows the quality tier and the cache is bounded per tier', () => {
-  assert.equal(TEXTURE_SIZE.low, 128);
-  assert.equal(TEXTURE_SIZE.medium, 256);
-  assert.equal(TEXTURE_SIZE.high, 512);
+  // Batch 15 §12 raises the tiers so surfaces carry albedo + roughness detail at every quality.
+  assert.equal(TEXTURE_SIZE.low, 256);
+  assert.equal(TEXTURE_SIZE.medium, 512);
+  assert.equal(TEXTURE_SIZE.high, 1024);
   assert.equal(profileFor('low').label.length > 0, true);
 
   // Node has no canvas, so texture() must degrade to undefined instead of throwing.

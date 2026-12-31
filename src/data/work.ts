@@ -253,6 +253,10 @@ export function beginActivity(state: AppState, activityId: string, targetKey: st
   const missing = missingToolIds(state, activity);
   if (missing.length) return fail(state, `You need a ${toolHint(missing)} first. Visit the shop to buy one with XP.`);
   const useKey = targetKey || stationKey(activity.stationId);
+  const running = workState(state, now).inProgress;
+  if (running && !(running.activityId === activity.id && running.targetKey === useKey)) {
+    return fail(state, 'Finish or cancel the current activity first.');
+  }
   const status = activityStatus(state, activity, useKey, now, options);
   if (status.state === 'COOLDOWN') return fail(state, status.reason);
   const readiness = targetReadiness(state, activity, useKey, now, options);
@@ -443,6 +447,7 @@ export function claimActivity(state: AppState, activityId: string, targetKey = '
     inProgress: undefined,
     claims: [...workState(next).claims, record].slice(-CLAIM_HISTORY_LIMIT),
     daily,
+    dailyDate: localDate(now),
     cooldowns
   });
   const parts = [message];

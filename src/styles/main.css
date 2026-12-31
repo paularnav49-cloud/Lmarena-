@@ -212,3 +212,65 @@ body.island-viewer-open{overflow:hidden}.island-viewer-open .app-header,.island-
 .day-haze{fill:#eaf6ff;filter:blur(30px)}
 .game-quality{background:#0b1c2dd9;color:#eaf2f8;border:1px solid #ffffff2e;border-radius:10px;padding:6px 10px;font-size:12px;font-weight:700;letter-spacing:.02em;min-width:52px}
 .game-quality:active{background:#16405f}
+
+/* ------------------------------------------------------------------ Batch 15: work directory UI */
+.work-summary{display:flex;flex-wrap:wrap;gap:6px;font-size:11px;font-weight:800;color:#DCE9D8}
+.work-summary>span{display:inline-flex;align-items:center;gap:4px;background:#ffffff14;border:1px solid #ffffff24;border-radius:10px;padding:4px 8px}
+.currency--xp{color:#FFD873}.currency--coins{color:#FFC85C}
+.work-tabs,.shop-tabs{display:flex;gap:6px;overflow-x:auto;padding:2px 0;scrollbar-width:none}
+.work-tabs::-webkit-scrollbar,.shop-tabs::-webkit-scrollbar{display:none}
+.work-tab,.shop-tab{flex-shrink:0;min-height:40px;border:1px solid #ffffff2b;background:#ffffff12;color:#E7EFE4;border-radius:11px;padding:8px 11px;font-size:11px;font-weight:800}
+.work-tab.is-active,.shop-tab.is-active{background:#2f6b46;border-color:#4f9068;color:#fff}
+.work-tabs .work-tab{min-height:44px}
+.node-list{display:grid;gap:8px}
+.work-card{border:1px solid #ffffff22;border-radius:13px;background:#0f2237;padding:9px 10px;display:grid;gap:5px}
+.work-card__head{display:flex;align-items:center;gap:8px}
+.work-card__head strong{flex:1;font-size:12px}
+.work-card__meta,.work-card__rewards,.work-card__hint{margin:0;font-size:10.5px;line-height:1.35;color:#B9C8BC}
+.work-card__rewards{color:#EDF4EA;font-weight:700}
+.work-card__hint{font-style:italic;opacity:.85}
+.work-card .warn{color:#FFC08A;font-weight:700}
+.work-card .button-row{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+.work-card .button{min-height:40px;font-size:11px;padding:0 11px}
+.work-card .button small{font-weight:600;opacity:.75;margin-left:3px}
+.pill{display:inline-flex;align-items:center;border-radius:999px;padding:3px 8px;font-size:9.5px;font-weight:800;letter-spacing:.02em;background:#ffffff1c;color:#EDF4EA;white-space:nowrap}
+.pill--available{background:#2f6b46;color:#fff}
+.pill--navigating{background:#3d5f8a;color:#fff}
+.pill--in_progress{background:#7a6320;color:#FFE9A8}
+.pill--ready_to_claim{background:#c2801f;color:#1c1403}
+.pill--completed{background:#2f6b46;color:#fff}
+.pill--cooldown{background:#3a4657;color:#D6DEE7}
+.pill--locked{background:#4a2b2b;color:#FFD7D7}
+.tool-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.tool-card{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:8px;border:1px solid #ffffff22;border-radius:12px;padding:8px;background:#0f2237}
+.tool-card.is-owned{border-color:#4f9068}
+.tool-card__icon{font-size:20px;line-height:1}
+.tool-card__copy{display:grid;gap:2px;min-width:0}
+.tool-card__copy strong{font-size:11.5px}
+.tool-card__copy small{font-size:9.5px;color:#B9C8BC;line-height:1.3}
+.tool-card .button{grid-column:1/-1;min-height:38px;font-size:11px}
+.shop-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:8px;border:1px solid #ffffff22;border-radius:12px;padding:8px;background:#0f2237}
+.shop-row.is-owned{border-color:#4f9068}
+.shop-row__icon{display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#ffffff12;font-size:18px}
+.shop-row__copy{display:grid;gap:2px;min-width:0}
+.shop-row__copy strong{font-size:11.5px}
+.shop-row__copy small{font-size:9.5px;color:#B9C8BC}
+.shop-row .button{min-height:38px;font-size:10.5px;padding:0 10px;white-space:nowrap}
+.work-card .objective-list{margin:4px 0 0;padding-left:16px;font-size:10.5px;color:#B9C8BC}
+.work-card .objective-list .is-on,.objective-list .is-on{color:#A9E0A5;font-weight:700}
+.expedition-card{display:grid;gap:8px;border:1px solid #ffffff22;border-radius:12px;padding:9px;background:#0f2237}
+.expedition-card.is-complete{border-color:#c2801f}
+.expedition-card h4{margin:2px 0}
+.island-work .eyebrow{font-size:9px;letter-spacing:.09em;color:#FFC85C;font-weight:800}
+.node-row.is-resting{opacity:.7}
+.travel-card.is-active{outline:2px solid #4f9068}
+@media(orientation:portrait){
+  .game-work{top:auto;left:0;right:0;bottom:0;width:100%;height:min(46vh,420px);max-height:min(46vh,420px);border-radius:18px 18px 0 0;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
+  .game-work__body{padding-bottom:calc(6px + env(safe-area-inset-bottom,0px))}
+  .tool-grid{grid-template-columns:1fr 1fr}
+  .work-card .button,.work-tab,.shop-tab,.shop-row .button,.tool-card .button{min-height:44px}
+}
+@media(max-height:400px){
+  .game-work__body{gap:8px}
+  .work-card__hint{display:none}
+}
