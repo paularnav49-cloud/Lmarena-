@@ -247,6 +247,9 @@ test('the free starter tools are owned, equipped and visible in the bag', () => 
   const panel = source('src/features/work.ts');
   assert.match(panel, /export function satchelPanel/);
   assert.match(panel, /bag-row/);
+  const gamework = source('src/features/gamework.ts');
+  assert.match(gamework, /openBag\(\): void \{ tab = 'satchel'/, 'the Bag button opens the bag tab');
+  assert.match(source('src/features/game3d.ts'), /workApiRef\.openBag\(\)/);
 });
 
 test('a purchased shop item appears in the bag immediately and cannot be re-bought when unique', () => {

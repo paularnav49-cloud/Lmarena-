@@ -91,6 +91,8 @@ export interface GameWorkApi {
   player(x: number, z: number): void;
   interact(key: string): void;
   open(): void;
+  /** Batch 17 §4: opens the drawer straight on the bag tab. */
+  openBag(): void;
   close(): void;
   isOpen(): boolean;
   destroy(): void;
@@ -360,6 +362,8 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
     player(x: number, z: number): void { position = { x, z }; updatePrompt(); },
     interact,
     open(): void { setOpen(true); },
+    /** Batch 17 §4: the HUD Bag button opens the bag tab of the drawer. */
+    openBag(): void { tab = 'satchel'; setOpen(true); },
     close(): void { setOpen(false); },
     isOpen,
     destroy(): void {
