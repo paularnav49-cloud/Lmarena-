@@ -147,6 +147,25 @@ test('the real game scene builds without throwing and produces frames', async ()
     held!.traverse(object => { if (object instanceof THREE.Mesh) heldParts += 1; });
     assert.ok(heldParts >= 2, `the held tool is built from real parts (${heldParts})`);
 
+    // Nothing in the scene may sit at a NaN position or carry a NaN bounding sphere: that would make
+    // objects silently invisible on device, which is exactly the class of bug that shipped.
+    let checked = 0;
+    scene.traverse(object => {
+      const { x, y, z } = object.position;
+      assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z), `${object.type} has a finite position`);
+      const scale = object.scale;
+      assert.ok(Number.isFinite(scale.x) && Number.isFinite(scale.y) && Number.isFinite(scale.z), `${object.type} has a finite scale`);
+      if (object instanceof THREE.Mesh) {
+        object.geometry.computeBoundingSphere();
+        const sphere = object.geometry.boundingSphere;
+        assert.ok(sphere && Number.isFinite(sphere.radius), `${object.type} has a finite bounding sphere`);
+        checked += 1;
+      }
+    });
+    assert.ok(checked > 300, `checked ${checked} meshes for NaN geometry`);
+    // The player stands on the island surface, not floating or sunk.
+    assert.ok(Math.abs(player.position.y) < 3, 'the player is standing on the island surface');
+
     // The loop renders: frames tick up while the game is open.
     await new Promise(resolve => setTimeout(resolve, 200));
     assert.ok((renderer?.frames ?? 0) > 0, 'the render loop draws frames');

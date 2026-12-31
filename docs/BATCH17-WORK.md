@@ -136,8 +136,9 @@ New (`tests/batch17.test.ts`, 32):
 31. a v6 save upgrades to v7, keeps resources/island/inventory and gains the free tools
 32. renderer wiring: shop, keeper, guide, work area, hand tool, pet stepping, node layout
 33. **scene smoke**: the real scene builds in jsdom — >300 meshes, `shop:/guide:/workarea:starter` present,
-    ≥6 path ribbons, keeper and guide >1.6 m, the hoe is in the hand, frames are rendered, `stop()` stops
-    the loop
+    ≥6 path ribbons, keeper and guide >1.6 m, the hoe is in the hand, every mesh has a finite position,
+    scale and bounding sphere (no silently invisible geometry), the player stands on the surface, frames
+    are rendered, `stop()` stops the loop
 34. **renderer failure**: a throw during renderer creation shows `3D graphics are unavailable` instead of
     a blank screen
 
