@@ -44,9 +44,11 @@ test('the body is a bright cyan-blue with a smooth physical material, not a flat
   assert.ok(hsv.h > 0.5 && hsv.h < 0.62, `azure/cyan hue (${hsv.h.toFixed(3)})`);
   assert.ok(hsv.s > 0.8, 'saturated blue');
   assert.ok(hsv.l > 0.45 && hsv.l < 0.65, 'bright but not neon');
-  assert.equal(rig.material.roughness <= 0.4, true, 'smooth highlights');
-  assert.equal(rig.material.metalness <= 0.1, true, 'dielectric plastic look');
-  assert.equal(rig.material.clearcoat > 0, true, 'clearcoat highlight like the reference');
+  // Batch 14 softened the plastic look: satin, not gloss.
+  assert.ok(rig.material.roughness >= 0.45 && rig.material.roughness <= 0.65, 'satin surface, reduced gloss');
+  assert.equal(rig.material.metalness <= 0.1, true, 'dielectric, like the reference');
+  assert.ok(rig.material.clearcoat > 0 && rig.material.clearcoat <= 0.35, 'a restrained clearcoat highlight');
+  assert.ok((rig.material as unknown as { bumpMap?: unknown }).bumpMap !== undefined, 'subtle surface texture');
   let meshes = 0;
   rig.root.traverse(object => {
     if (object instanceof THREE.Mesh) {

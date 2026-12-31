@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Quality } from './quality';
+import { texture } from './textures';
 
 // Batch 13 sections 6 and 7: the player is a rounded cyan humanoid built from primitives, posed by a
 // small procedural animation state machine. No imported rig, no sprite, no textures.
@@ -57,14 +58,18 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
   const geometries: THREE.BufferGeometry[] = [];
   const material = new THREE.MeshPhysicalMaterial({
     color: PLAYER_SPEC.color,
-    roughness: 0.32,
+    roughness: 0.52,
     metalness: 0.02,
-    clearcoat: 0.55,
-    clearcoatRoughness: 0.22,
-    envMapIntensity: 1.15
+    // Reduced gloss: a soft satin highlight instead of a plastic mannequin.
+    clearcoat: 0.22,
+    clearcoatRoughness: 0.42,
+    envMapIntensity: 0.9,
+    bumpMap: texture('grain', 128, 4) ?? null,
+    bumpScale: 0.0045
   });
   geometries.push(
     new THREE.CapsuleGeometry(0.175, 0.25, segments.capsule, segments.radial),
+    new THREE.SphereGeometry(0.081, segments.radial, segments.radial - 2),
     new THREE.CapsuleGeometry(0.062, 0.196, segments.capsule, segments.radial),
     new THREE.CapsuleGeometry(0.054, 0.192, segments.capsule, segments.radial),
     new THREE.CapsuleGeometry(0.088, 0.274, segments.capsule, segments.radial),
@@ -72,9 +77,10 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
     new THREE.SphereGeometry(0.12, segments.radial * 2, segments.radial),
     new THREE.SphereGeometry(0.062, segments.radial, segments.radial - 2),
     new THREE.CylinderGeometry(0.052, 0.06, 0.12, segments.radial),
-    new THREE.CapsuleGeometry(0.085, 0.0, 3, segments.radial)
+    new THREE.CapsuleGeometry(0.085, 0.0, 3, segments.radial),
+    new THREE.SphereGeometry(0.04, segments.radial, segments.radial - 2)
   );
-  const [torsoGeo, upperArmGeo, forearmGeo, thighGeo, shinGeo, headGeo, handGeo, neckGeo, footGeo] = geometries;
+  const [torsoGeo, jointGeo, upperArmGeo, forearmGeo, thighGeo, shinGeo, headGeo, handGeo, neckGeo, footGeo, knuckleGeo] = geometries;
 
   const mesh = (geometry: THREE.BufferGeometry): THREE.Mesh => {
     const part = new THREE.Mesh(geometry, material);
@@ -107,11 +113,13 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
   head.position.y = PLAYER_SPEC.headCenter;
   body.add(head);
 
-  const shoulderX = PLAYER_SPEC.shoulderWidth / 2 - 0.062;
+  const shoulderX = PLAYER_SPEC.shoulderWidth / 2 - 0.075;
+  const joint = (radius: number): THREE.Mesh => { const cap = mesh(jointGeo); cap.scale.setScalar(radius / 0.081); return cap; };
   const arm = (sign: 1 | -1): { shoulder: THREE.Group; elbow: THREE.Group } => {
     const shoulder = new THREE.Group();
     shoulder.position.set(sign * shoulderX, PLAYER_SPEC.shoulderHeight, 0);
     body.add(shoulder);
+    shoulder.add(joint(0.075));
     const upper = mesh(upperArmGeo);
     upper.position.y = -0.16;
     shoulder.add(upper);
@@ -121,10 +129,16 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
     const forearm = mesh(forearmGeo);
     forearm.position.y = -0.15;
     elbow.add(forearm);
+    const wrist = joint(0.05);
+    wrist.position.y = -0.28;
+    elbow.add(wrist);
     const hand = mesh(handGeo);
-    hand.scale.set(0.62, 1.05, 0.44);
+    hand.scale.set(0.66, 1.0, 0.48);
     hand.position.y = -0.29;
     elbow.add(hand);
+    const thumb = mesh(knuckleGeo);
+    thumb.position.set(sign * 0.045, -0.27, 0.03);
+    elbow.add(thumb);
     return { shoulder, elbow };
   };
   const left = arm(1);
@@ -134,6 +148,7 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
     const hip = new THREE.Group();
     hip.position.set(sign * 0.105, PLAYER_SPEC.hipHeight, 0);
     body.add(hip);
+    hip.add(joint(0.082));
     const thigh = mesh(thighGeo);
     thigh.position.y = -0.225;
     hip.add(thigh);
@@ -147,6 +162,13 @@ export function buildPlayer(quality: Quality = 'medium'): PlayerRig {
     foot.scale.set(1.0, 0.5, 1.8);
     foot.position.set(0, -0.405, 0.055);
     knee.add(foot);
+    const ankle = joint(0.058);
+    ankle.position.set(0, -0.375, 0);
+    knee.add(ankle);
+    const toe = mesh(knuckleGeo);
+    toe.scale.set(0.85, 0.55, 1.15);
+    toe.position.set(0, -0.418, 0.2);
+    knee.add(toe);
     return { hip, knee };
   };
   const legLeft = leg(1);
@@ -197,10 +219,16 @@ export interface Motion {
   time: number;
   /** Smoothed lateral lean from turning, -1..1. */
   lean: number;
+  /** True while the jump physics has the character off the ground. */
+  airborne: boolean;
+  /** Smoothed 0..1 blend into the airborne pose. */
+  airBlend: number;
+  /** 1 on touchdown, decaying to 0: drives the landing squash. */
+  landing: number;
 }
 
 export function createMotion(): Motion {
-  return { state: 'idle', phase: 0, blend: 0, speed: 0, time: 0, lean: 0 };
+  return { state: 'idle', phase: 0, blend: 0, speed: 0, time: 0, lean: 0, airborne: false, airBlend: 0, landing: 0 };
 }
 
 function ease(current: number, target: number, rate: number, dt: number): number {
@@ -213,6 +241,8 @@ export interface MotionInput {
   speed: number;
   /** Smoothed yaw rate in radians per second, used for the turn lean. */
   turnRate?: number;
+  /** Jump physics state: true while the character is in the air. */
+  airborne?: boolean;
 }
 
 /**
@@ -244,6 +274,15 @@ export function stepMotion(motion: Motion, dt: number, input: MotionInput): Moti
   else motion.state = motion.speed > 2.9 ? 'running' : 'walking';
 
   motion.lean = ease(motion.lean, Math.max(-1, Math.min(1, (input.turnRate ?? 0) * 0.28)), 8, step);
+
+  // Take-off and landing: the air pose blends in quickly, the landing squash decays over ~0.25 s.
+  if (input.airborne !== undefined) {
+    if (input.airborne && !motion.airborne) motion.landing = 0;
+    if (!input.airborne && motion.airborne) motion.landing = 1;
+    motion.airborne = input.airborne;
+  }
+  motion.airBlend = ease(motion.airBlend, motion.airborne ? 1 : 0, motion.airborne ? 14 : 10, step);
+  motion.landing = Math.max(0, motion.landing - step * 4);
   return motion;
 }
 
@@ -270,16 +309,36 @@ export function posePlayer(rig: PlayerRig, motion: Motion, dt: number): void {
   rig.elbowL.rotation.x = -elbow - Math.max(0, swing) * 0.25;
   rig.elbowR.rotation.x = -elbow - Math.max(0, -swing) * 0.25;
 
-  const breathe = 1 + Math.sin(motion.time * 1.55) * 0.006 * (1 - moving);
-  rig.torso.scale.y = breathe;
   rig.torso.rotation.x = moving * (0.055 + run * 0.05);
   rig.torso.rotation.z = -motion.lean * 0.12;
   rig.head.rotation.x = -moving * (0.04 + run * 0.03) + Math.sin(motion.time * 0.9) * 0.01 * (1 - moving);
   rig.head.rotation.z = motion.lean * 0.05;
 
   // Two footfalls per stride: only the torso rises and dips, so the soles stay on the ground.
+  const air = motion.airBlend;
+  if (air > 0.001) {
+    const tuck = 0.55 * air;
+    rig.legL.rotation.x = rig.legL.rotation.x * (1 - air) + tuck;
+    rig.legR.rotation.x = rig.legR.rotation.x * (1 - air) + tuck * 0.75;
+    rig.kneeL.rotation.x = rig.kneeL.rotation.x * (1 - air) + 1.05 * air;
+    rig.kneeR.rotation.x = rig.kneeR.rotation.x * (1 - air) + 0.85 * air;
+    rig.armL.rotation.x = rig.armL.rotation.x * (1 - air) + -2.25 * air;
+    rig.armR.rotation.x = rig.armR.rotation.x * (1 - air) + -2.05 * air;
+    rig.armL.rotation.z = 0.08 + 0.22 * air;
+    rig.armR.rotation.z = -0.08 - 0.22 * air;
+    rig.torso.rotation.x = rig.torso.rotation.x * (1 - air) + 0.1 * air;
+  }
+  const squash = motion.landing;
+  rig.torso.scale.y = 1 - 0.06 * squash;
+  rig.torso.scale.x = 1 + 0.03 * squash;
+  rig.torso.scale.z = 1 + 0.03 * squash;
+  // Idle breathing rides on top of the landing squash.
+  rig.torso.scale.y *= 1 + Math.sin(motion.time * 1.55) * 0.006 * (1 - moving);
+  const crouch = 0.35 * squash;
+  rig.kneeL.rotation.x += crouch;
+  rig.kneeR.rotation.x += crouch;
   const bob = (0.5 - 0.5 * Math.cos(motion.phase * 2)) * 0.018 * moving;
-  rig.torso.position.y = PLAYER_SPEC.hipHeight + 0.3 + bob;
+  rig.torso.position.y = PLAYER_SPEC.hipHeight + 0.3 + bob - 0.05 * squash;
   rig.body.position.y = 0;
   rig.body.rotation.z = 0;
   rig.body.rotation.x = 0;

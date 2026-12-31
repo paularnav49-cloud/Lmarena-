@@ -12,10 +12,11 @@ const source = (path: string): string => readFileSync(new URL(`../${path}`, impo
 
 /* ------------------------------------------------- section 4: permanent daytime, weather removed */
 
-test('the sun is a fixed afternoon-light direction with no time input at all', () => {
+test('the sun is a fixed golden-hour direction with no time input at all', () => {
   const length = Math.hypot(SUN_DIRECTION.x, SUN_DIRECTION.y, SUN_DIRECTION.z);
   assert.ok(Math.abs(length - 1) < 0.02, 'sun direction is normalised');
-  assert.ok(SUN_DIRECTION.y > 0.6, 'the sun is well above the horizon');
+  // Batch 14: golden hour means a low sun (about 24 degrees up) that never moves.
+  assert.ok(SUN_DIRECTION.y > 0.3 && SUN_DIRECTION.y < 0.55, 'the sun sits low above the horizon');
   assert.ok(SUN_INTENSITY > 2 && SUN_INTENSITY < 4, 'bright daylight without blowing out');
   assert.equal(typeof createDaylight.length, 'number');
 
@@ -86,7 +87,7 @@ test('no weather or day-night system survives anywhere in the app', () => {
   }
   const game = source('src/features/game3d.ts');
   assert.doesNotMatch(game, /new THREE\.Points\(/, 'no rain, snow or star particle systems are built');
-  assert.doesNotMatch(game, /rain\b|snowfall|falling-leaves|weather==='fog'/, 'no weather branches in the viewer');
+  assert.doesNotMatch(game, /\brain\b|snowfall|falling-leaves|weather==='fog'/, 'no weather branches in the viewer');
   assert.doesNotMatch(game, /night\b/i, 'no night lighting branch');
 });
 

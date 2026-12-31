@@ -4,40 +4,48 @@ import type { Quality, QualityProfile } from './quality';
 // Batch 13 section 4: the world is permanently in daylight. Nothing in this module accepts a clock,
 // a date or a weather value, and no other module in the game may drive the sun.
 
-/** Fixed sun direction (normalised, world space). Never animated. */
-export const SUN_DIRECTION = { x: -0.46, y: 0.78, z: 0.43 };
-export const SUN_DISTANCE = 60;
-export const SUN_COLOR = 0xfff2dd;
-export const SUN_INTENSITY = 2.9;
-export const SKY_COLOR = 0x8ec8ef;
-export const HORIZON_COLOR = 0xd7ecf8;
-export const HEMI_SKY = 0xbfe3ff;
-export const HEMI_GROUND = 0x55663f;
-export const HEMI_INTENSITY = 1.05;
-export const AMBIENT_COLOR = 0xffffff;
-export const AMBIENT_INTENSITY = 0.12;
-export const EXPOSURE = 1.02;
-export const FOG_COLOR = 0xb7d9ec;
-export const FOG_NEAR = 70;
-export const FOG_FAR = 280;
+/**
+ * Batch 14: fixed golden-hour sun. A low angle (about 24 degrees above the horizon) gives long,
+ * soft shadows and warm side lighting. Nothing in the game can move it: there is no clock input.
+ */
+export const SUN_DIRECTION = { x: -0.62, y: 0.42, z: 0.66 };
+export const SUN_DISTANCE = 70;
+export const SUN_COLOR = 0xffd7a3;
+export const SUN_INTENSITY = 3.05;
+/** Warm counter-light used for rim highlights on foliage and the character (no shadows, cheap). */
+export const RIM_COLOR = 0xffe6bd;
+export const RIM_INTENSITY = 0.55;
+export const RIM_DIRECTION = { x: 0.58, y: 0.34, z: -0.74 };
+export const SKY_COLOR = 0x93c9ee;
+export const HORIZON_COLOR = 0xf6e3c4;
+export const HEMI_SKY = 0xdcecff;
+export const HEMI_GROUND = 0x6a6244;
+export const HEMI_INTENSITY = 0.92;
+export const AMBIENT_COLOR = 0xfff1dc;
+export const AMBIENT_INTENSITY = 0.14;
+export const EXPOSURE = 1.06;
+export const FOG_COLOR = 0xd9dfe2;
+export const FOG_NEAR = 80;
+export const FOG_FAR = 300;
 
 /** Sky tint per island theme: still daylight, still one sun, only the air colour shifts. */
 export const THEME_SKY: Record<string, number> = {
-  green: 0x8ec8ef,
-  forest: 0x8ec4e8,
-  desert: 0x9ed2f2,
-  snow: 0xa9d6f0,
-  volcanic: 0x93bede,
-  crystal: 0x9fc7ee,
-  blue: 0x8ec8ef,
-  orange: 0x9ed2f2,
-  white: 0xa9d6f0,
-  red: 0x93bede,
-  purple: 0x9fc7ee
+  green: 0x93c9ee,
+  forest: 0x8cc2e6,
+  desert: 0xa6d3ec,
+  snow: 0xaed8f2,
+  volcanic: 0x9dbfd6,
+  crystal: 0xa5c9ec,
+  blue: 0x93c9ee,
+  orange: 0xa6d3ec,
+  white: 0xaed8f2,
+  red: 0x9dbfd6,
+  purple: 0xa5c9ee
 };
 
 export interface DayLight {
   sun: THREE.DirectionalLight;
+  rim: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
   ambient: THREE.AmbientLight;
   dispose(): void;
@@ -62,15 +70,23 @@ export function createDaylight(quality: QualityProfile): DayLight {
   sun.shadow.camera.far = 140;
   sun.shadow.camera.updateProjectionMatrix();
 
+  // Warm rim light from the opposite side: golden edges on leaves, hairless head and shoulders,
+  // without a second shadow map.
+  const rim = new THREE.DirectionalLight(RIM_COLOR, RIM_INTENSITY);
+  rim.position.set(RIM_DIRECTION.x * 40, RIM_DIRECTION.y * 40, RIM_DIRECTION.z * 40);
+  rim.castShadow = false;
+
   const hemi = new THREE.HemisphereLight(HEMI_SKY, HEMI_GROUND, HEMI_INTENSITY);
   const ambient = new THREE.AmbientLight(AMBIENT_COLOR, AMBIENT_INTENSITY);
 
   return {
     sun,
+    rim,
     hemi,
     ambient,
     dispose() {
       sun.dispose();
+      rim.dispose();
       hemi.dispose();
       ambient.dispose();
     }
@@ -91,13 +107,14 @@ export function createSkyEnvironmentScene(): THREE.Scene {
   const geometry = new THREE.SphereGeometry(12, 32, 24);
   const colors: number[] = [];
   const position = geometry.attributes.position;
-  const top = new THREE.Color(0x2f7fd0);
+  const top = new THREE.Color(0x3f8ed6);
   const horizon = new THREE.Color(HORIZON_COLOR);
-  const ground = new THREE.Color(0x5a6b48);
+  const ground = new THREE.Color(0x6d6547);
+  const golden = new THREE.Color(0xffe0b0);
   for (let i = 0; i < position.count; i += 1) {
     const y = position.getY(i) / 12;
     const color = y >= 0
-      ? horizon.clone().lerp(top, Math.pow(y, 0.55))
+      ? horizon.clone().lerp(top, Math.pow(y, 0.5)).lerp(golden, Math.max(0, 0.28 - y * 0.9))
       : horizon.clone().lerp(ground, Math.min(1, Math.pow(-y, 0.5)));
     colors.push(color.r, color.g, color.b);
   }
@@ -107,7 +124,7 @@ export function createSkyEnvironmentScene(): THREE.Scene {
 
   const sun = new THREE.Mesh(
     new THREE.SphereGeometry(1.1, 16, 12),
-    new THREE.MeshBasicMaterial({ color: new THREE.Color(14, 12.5, 10.5) })
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(13, 10.4, 7.6) })
   );
   sun.position.set(SUN_DIRECTION.x * 9, SUN_DIRECTION.y * 9, SUN_DIRECTION.z * 9);
   scene.add(sun);

@@ -1,0 +1,67 @@
+# HabitIsland — project extraction workflow (delivered separately with HabitIsland-Batch14.zip).
+# Unzips a delivered project archive, validates that it really is the Capacitor app, and republishes
+# the extracted tree as a workflow artifact so it can be inspected or built.
+name: Extract HabitIsland project from zip
+
+on:
+  workflow_dispatch:
+    inputs:
+      archive_path:
+        description: Path inside the repository to the project archive
+        required: true
+        default: HabitIsland-Batch14.zip
+      verify_only:
+        description: Only verify the archive, do not upload the extracted project
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract the archive
+        run: |
+          set -euo pipefail
+          ARCHIVE="${{ inputs.archive_path }}"
+          test -f "$ARCHIVE" || { echo "Archive not found: $ARCHIVE"; exit 1; }
+          DEST="$RUNNER_TEMP/extracted"
+          mkdir -p "$DEST"
+          unzip -q "$ARCHIVE" -d "$DEST"
+          echo "EXTRACTED=$DEST" >> "$GITHUB_ENV"
+
+      - name: Locate and validate the Capacitor project
+        run: |
+          set -euo pipefail
+          CONFIG=$(find "$EXTRACTED" -maxdepth 4 -name capacitor.config.ts -not -path '*/node_modules/*' | head -n 1)
+          test -n "$CONFIG" || { echo "No capacitor.config.ts found in the archive"; exit 1; }
+          PROJECT=$(dirname "$CONFIG")
+          echo "PROJECT=$PROJECT" >> "$GITHUB_ENV"
+          echo "Project root: $PROJECT"
+          test -f "$PROJECT/package.json" || { echo "Missing package.json"; exit 1; }
+          test -d "$PROJECT/src" || { echo "Missing src"; exit 1; }
+          test -f "$PROJECT/index.html" || { echo "Missing index.html"; exit 1; }
+          node -e "const p=require(process.env.PROJECT+'/package.json'); if(!p.scripts||!p.scripts.build){console.error('package.json has no build script');process.exit(1)} console.log('version', p.version)"
+
+      - name: Confirm the repository workflows are the only CI entry points
+        run: |
+          set -euo pipefail
+          echo "Repository workflows:"
+          find .github/workflows -maxdepth 1 -name '*.yml' -o -name '*.yaml' | sort
+          if [ -d "${{ env.PROJECT }}/.github/workflows" ]; then
+            echo "The archive also ships workflows under .github/workflows; they are not used by this repository."
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !inputs.verify_only }}
+        with:
+          name: HabitIsland-extracted-project
+          path: ${{ env.PROJECT }}
+          if-no-files-found: error
+          retention-days: 14
