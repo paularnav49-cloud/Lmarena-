@@ -12,7 +12,7 @@ export const BRIDGE_SHORE = 11.6;
 export const WORLD_SPACING = 34;
 export const OCEAN_Y = 0;
 export const BRIDGE_DECK_Y = 0.55;
-export const BRIDGE_WIDTH = 2.4;
+export const BRIDGE_WIDTH = 3.5;
 export const BARRIER_INSET = 1.6;
 
 export interface IslandSpot {
@@ -143,15 +143,21 @@ export function groundAt(state: AppState, x: number, z: number, activeId = state
   const radius = Math.hypot(x, z);
   const angle = Math.atan2(z, x);
   const local: Ground = { kind: 'ocean', y: OCEAN_Y, walkable: false, blocked: 'ocean', radius, angle };
-  if (radius <= ISLAND_RADIUS + 0.05) {
-    return { kind: 'island', y: terrainHeight(radius, angle), islandId: activeId, walkable: radius <= WALK_RADIUS, radius, angle };
+  if (radius <= WALK_RADIUS) {
+    return { kind: 'island', y: terrainHeight(radius, angle), islandId: activeId, walkable: true, radius, angle };
   }
+  // Batch 14 fix: the deck starts at BRIDGE_SHORE, which is inside the shoreline ring. The ring is not
+  // walkable, so the bridge has to be tested before the "coast but too far out" case - otherwise the
+  // player stops ~0.35 m short of the planks and can never reach any neighbouring island.
   for (const bridge of bridgesFrom(state, activeId)) {
     const point = bridgePoint(bridge, x, z);
     if (!point || point.t > 1) continue;
     const limit = bridge.locked ? 1 - BARRIER_INSET / Math.max(bridge.length, 1) : 1;
     const walkable = point.t <= limit;
     return { kind: 'bridge', y: bridge.deckY, walkable, bridge, t: point.t, radius, angle, ...(walkable ? {} : { blocked: 'locked' as const, islandId: bridge.to }) };
+  }
+  if (radius <= ISLAND_RADIUS + 0.05) {
+    return { kind: 'island', y: terrainHeight(radius, angle), islandId: activeId, walkable: false, radius, angle };
   }
   for (const id of worldIsland(activeId)?.neighbors ?? []) {
     const center = relativeCenter(activeId, id);

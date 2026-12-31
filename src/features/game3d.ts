@@ -18,6 +18,7 @@ import { applyWind, tickWind, WIND_PRESETS } from './wind';
 import { BRIDGE, HOUSE, PLOT, BUSH_BAND, ROCK_BAND, collisionRadius, sceneryTreeSize, treeHeight, unit } from './scale';
 import { createJump, stepJump, tryJump, worldHeight } from './jump';
 import { canopyOffsets, grassTuftGeometry, irregularRockGeometry } from './vegetation';
+import { STARTER_HOUSE, STARTER_POND, inApproachZone, pruneApproachObstacles, starterHouseYaw, starterObstacles } from './placements';
 import { barrierAt, bridgesFrom, enteredIsland, groundAt, backgroundIslands, relativeCenter, terrainHeight, walkableAt, OCEAN_Y, worldIsland } from '../data/worldmap';
 import { purchaseIsland } from '../data/islands';
 import { selectIsland } from '../data/islands';
@@ -182,10 +183,10 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  // (trunk + layered canopy), bushes 0.6-1.5 m, rocks 0.3-2 m, and every tree gets its own phase
  // because the wind shader reads world position.
  const candidates=[[-8,-3],[-7,2],[-5,7],[-2,8],[3,8],[7,5],[8,1],[7,-5],[3,-8],[-3,-8],[-8,5],[5,-6],[-5,-5],[0,8]];
- const nearHouse=(px:number,pz:number)=>state.islands.activeId==='starter'&&Math.hypot(px+5.2,pz+1.0)<5.8;
+ const nearHouse=(px:number,pz:number)=>state.islands.activeId==='starter'&&Math.hypot(px-STARTER_HOUSE.x,pz-STARTER_HOUSE.z)<6.2;
  for(let i=0;i<candidates.length;i++){
    const [tx,tz]=candidates[i] as number[];const px=tx,pz=tz;
-   if(Math.hypot(px,pz)<3.2||nearHouse(px,pz)||placed.some(p=>Math.hypot(px-(p.x-3.5)*1.25,pz-(p.y-3.5)*1.25)<1.9))continue;
+   if(Math.hypot(px,pz)<3.2||nearHouse(px,pz)||inApproachZone(px,pz,bridgesNow,1.2)||placed.some(p=>Math.hypot(px-(p.x-3.5)*1.25,pz-(p.y-3.5)*1.25)<1.9))continue;
    const yy=surfaceAtPoint(px,pz);
    const prop=new THREE.Group();
    const kind=theme==='snow'||theme==='desert'||theme==='volcanic'?(i%4===0?'tree':i%4===2?'rock':'bush'):(i%6===5?'rock':i%4===3?'bush':'tree');
@@ -236,6 +237,8 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  }
  grassNear.count=nearUsed;grassFar.count=farUsed;
  for(const field of [grassNear,grassFar]){field.instanceMatrix.needsUpdate=true;field.castShadow=false;field.receiveShadow=true;field.computeBoundingSphere();island.add(field)}
+ // Batch 14 fix: a bridge mouth is the only way off an island, so nothing may stand on one.
+ solids.splice(0,solids.length,...pruneApproachObstacles(solids,bridgesNow));
  // Starter landmarks retain a recognizable home, pond, and grove in the free island.
  // Batch 14 section 4: the starter house is a real 7 x 6 m building, 5.5 m to the roof peak,
  // with a 2.15 x 0.95 m door, framed windows, masonry foundation, steps and a tiled gable roof.
@@ -290,17 +293,17 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
      gableMesh.position.set(0,0,side*halfD*0.999);gableMesh.rotation.y=side>0?0:Math.PI;house.add(gableMesh);
    }
    addBox(house,0.5,1.0,0.5,ridgeY-0.35,stoneMat,halfW-1.4,-1.1);
-   const houseX=0,houseZ=-7.4;const houseY=surfaceAtPoint(houseX,houseZ);
+   const houseX=STARTER_HOUSE.x,houseZ=STARTER_HOUSE.z;const houseY=surfaceAtPoint(houseX,houseZ);
    house.position.set(houseX,houseY-0.12,houseZ);
-   house.rotation.y=0;
+   house.rotation.y=starterHouseYaw();
    house.traverse(o=>{if(o instanceof THREE.Mesh){o.castShadow=true;o.receiveShadow=true}});
    island.add(house);cameraBlockers.push(house);
-   for(const [ox,oz] of [[0,0],[-2.2,-1.8],[2.2,-1.8],[-2.2,1.8],[2.2,1.8]] as [number,number][])solids.push({x:houseX+ox,z:houseZ+oz,r:2.15});
+   for(const obstacle of starterObstacles())solids.push({...obstacle});
    // pond with a stony rim and reeds, kept clear of the building
-   const pondX=6.4,pondZ=5.6,pondR=1.6;
+   const pondX=STARTER_POND.x,pondZ=STARTER_POND.z,pondR=STARTER_POND.radius;
    const pond=new THREE.Mesh(new THREE.CircleGeometry(pondR,24),sharedWater);pond.rotation.x=-Math.PI/2;pond.position.set(pondX,surfaceAtPoint(pondX,pondZ)+0.05,pondZ);island.add(pond);
    for(let i=0;i<10;i++){const a=i/10*Math.PI*2,sx=pondX+Math.cos(a)*(pondR+0.25),sz=pondZ+Math.sin(a)*(pondR+0.25);const stone=new THREE.Mesh(irregularRockGeometry(0.22+unit(i)*0.12,i+31,0),sharedStone);stone.position.set(sx,surfaceAtPoint(sx,sz)+0.06,sz);stone.castShadow=true;island.add(stone)}
-   solids.push({x:pondX,z:pondZ,r:pondR*0.9});
+   
  }
  // Player procedural blue stick figure.
  // Batch 13: no precipitation, seasonal drift or starfield geometry is built.

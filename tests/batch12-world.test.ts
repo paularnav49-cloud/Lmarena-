@@ -76,9 +76,18 @@ test('the world is walkable on land and on bridge decks, never on open water', (
   assert.equal(water.y, OCEAN_Y);
   assert.equal(walkableAt(locked, 200, 200).ok, false);
 
-  const coastalRing = groundAt(locked, 0, (ISLAND_RADIUS + WALK_RADIUS) / 2);
+  // Away from the four bridge axes the shoreline stays part of the island (and is not walkable).
+  const ring = (ISLAND_RADIUS + WALK_RADIUS) / 2;
+  const coastalRing = groundAt(locked, ring / Math.SQRT2, -ring / Math.SQRT2);
   assert.equal(coastalRing.kind, 'island', 'the shoreline remains part of the island');
+  assert.equal(coastalRing.walkable, false, 'the unwalkable coastal ring still refuses steps');
   assert.ok(WALK_RADIUS <= ISLAND_RADIUS, 'walkable radius never exceeds the landmass');
+
+  // Batch 14 fix: on a bridge axis the deck starts inside that ring and must win, otherwise the
+  // player stops short of the planks and no island is ever reachable.
+  const mouth = groundAt(locked, 0, BRIDGE_SHORE + 0.4);
+  assert.equal(mouth.kind, 'bridge', 'the deck takes precedence over the coastal ring');
+  assert.equal(mouth.walkable, true, 'the near half of an unlocked-in-future deck is walkable');
 });
 
 test('a locked bridge stops the player at its barrier and reports the island', () => {

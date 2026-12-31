@@ -164,7 +164,7 @@ the controls, the jump and every mechanic.
 
 ## 11. Regression (spec section 12)
 
-`npm test` → **231 tests, 231 pass** (34 new in Batch 14). `tsc --noEmit` clean. `npm run build` →
+`npm test` → **240 tests, 240 pass** (43 new in Batch 14). `tsc --noEmit` clean. `npm run build` →
 68 PWA assets. The full app still has one `startGame3d` mount point, one Island tab, habit state in
 `AppState`, and the daylight schema (`weather: 'sunshine'`, `phase: 'day'`, `dayNightAuto: false`).
 
@@ -182,6 +182,40 @@ Cannot be verified in this sandbox (no GPU, no Chromium, no Android device):
 
 Nothing above is claimed as verified.
 
+## 15. Bridge access fix (reported after the first Batch 14 build)
+
+**Symptom.** You could not walk to another island: the character stopped dead at the coast instead of
+stepping onto the planks.
+
+**Cause 1 — the shoreline ring won over the deck (this predates Batch 14).** `groundAt()` tested the
+active island first: anything inside `ISLAND_RADIUS` (12.1 m) was "island", with `walkable` only up to
+`WALK_RADIUS` (11.8 m). The deck starts at `BRIDGE_SHORE` (11.6 m), i.e. *inside* that ring, so the
+0.55 m strip between 11.8 m and 12.15 m was unwalkable and the bridge branch was never reached: the
+player hit an invisible wall ~0.35 m short of the planks, on every island, in every direction.
+
+Fixed in `src/data/worldmap.ts`: `groundAt()` now returns the walkable island disc up to
+`WALK_RADIUS`, then tests the bridge decks, and only then reports the unwalkable coastal ring. The
+locked-barrier behaviour is unchanged.
+
+**Cause 2 — the new house stood across the north bridge.** The 7 × 6 m starter house had been placed
+at `(0, -7.4)`, and its five collision circles (r 2.15) covered the whole north corridor, sealing the
+only route to the forest island. Moving it alone was not enough: a single later decoration could do
+the same thing, so the rule is now structural.
+
+- `src/features/placements.ts` owns the house and pond positions, their rotated collision circles, a
+  keep-clear disc around every bridge mouth (`deck half-width + 1.8 m`) and the pruning helper.
+- The house moved to `(-6.9, -6.9)`, door facing the middle of the island, clear of all four mouths.
+- The scene skips scenery inside those discs and then prunes the whole solids list, so nothing static
+  can ever be parked on a bridge approach again.
+- The walkable deck width is now the same **3.5 m** the planks are drawn with (`BRIDGE_WIDTH` matches
+  `BRIDGE.width`), so you no longer fall off the visual edge of the bridge.
+
+**Proof.** `tests/batch14-bridge-access.test.ts` (9 tests) floods a 0.25 m grid with the real
+`walkableAt()` rules plus the real obstacle list and walks from the middle of the starter island to
+**all four** bridge mouths, across an unlocked bridge onto the forest island, and back across after
+the island hand-over. One test deliberately rebuilds the old `(0, -7.4)` house and asserts the north
+bridge becomes unreachable — so the suite fails if this regresses.
+
 ## 13. Files
 
 **Added**
@@ -198,6 +232,8 @@ tests/batch14-wind.test.ts      5 tests — clock, patch idempotence, presets, a
 tests/batch14-jump.test.ts      5 tests — gravity bands, apex, single jump, no clipping, wiring
 tests/batch14-hud.test.ts       5 tests — quality slot, jump button, aspect ratios, no weather HUD
 tests/batch14-integration.test.ts 6 tests — golden hour on all tiers/islands, single screen, satin rig
+tests/batch14-bridge-access.test.ts 9 tests — deck width, mouth keep-clear, walk simulation to every bridge
+src/features/placements.ts     house/pond constants, rotated collision circles, bridge-mouth keep-clear
 docs/BATCH14-WORK.md            this document
 ```
 
@@ -227,7 +263,7 @@ restore, navigation, Android project files, any `.github/workflows` file already
 
 ```
 npx tsc --noEmit      clean
-npm test              231/231 pass  (~7 s)
+npm test              240/240 pass  (~8 s)
 npm run build         68 offline assets, dist/ written
 zip                   248 files, 751 KB  (HabitIsland-Batch14.zip)
 ```
