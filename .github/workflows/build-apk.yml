@@ -91,6 +91,17 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/signing-material
 
+      # Lengths only — never the values. Makes a missing/rotated secret visible as a check annotation
+      # without needing the step log (and without ever printing signing material).
+      - name: Signing material diagnostics
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEYPASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          echo "::warning::signing material lengths: key=${#KEY} store=${#STORE} alias=${#ALIAS} keypass=${#KEYPASS}"
+
       - name: Prepare stable signing key
         env:
           SIGNING_KEY_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
