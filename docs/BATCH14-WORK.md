@@ -268,10 +268,10 @@ npm run build         68 offline assets, dist/ written
 zip                   248 files, 751 KB  (HabitIsland-Batch14.zip)
 ```
 
-CI on the code in this ZIP: workflow run **52907836513** — **success**, all 11 steps green
+CI on the code in this ZIP: workflow run **52908735045** — **success**, all 11 steps green
 (unzip/validate, Node 22, Java 21, Android SDK, signing key, `Build web app, APK and AAB`, SHA
-fingerprints, artifact upload). Branch `arena/c9f51e56-lmarena`, commit `0b5f584` (the only later commit, `e280715`, changes this
-documentation file), PR #7.
+fingerprints, artifact upload). Branch `arena/c9f51e56-lmarena`, commit `5d8a6e9` (later commits only touch this document), PR #7.
+The first Batch 14 run (**52907836513**) built commit `0b5f584`, before the bridge-access fix below.
 
 The ZIP contains the whole project (sources, native Android project, assets, tests, docs) plus
 `.github/workflows/build-apk.yml`, which installs, builds, tests and uploads the debug APK as a run
