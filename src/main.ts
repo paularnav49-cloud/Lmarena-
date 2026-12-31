@@ -119,7 +119,7 @@ function render(preserve = false): void {
   document.body.classList.toggle('island-viewer-open', route === 'island-viewer');
   const shouldKeepGame = route === 'island-viewer' && Boolean(main.querySelector('.game3d'));
   if (!shouldKeepGame) main.innerHTML = `${!store.persistent ? `<div class="storage-warning" role="status">${icon('info', 20)}<span>Storage is unavailable. Changes may be lost when you close the app.</span></div>` : ''}${route === 'island-viewer' ? gameModeScreen(state, islandView) : screens[route]()}`;
-  if (route === 'island-viewer' && !shouldKeepGame) { const gameRoot = main.querySelector<HTMLElement>('.game3d'); if (gameRoot) void import('./features/game3d').then(module => { if (route !== 'island-viewer' || !gameRoot.isConnected) { module.stopGame3d(); return; } gameRuntime = module; module.startGame3d(state, fn => store.update(fn), () => { stopGameMode(); navigate('island'); }); }); }
+  if (route === 'island-viewer' && !shouldKeepGame) { const gameRoot = main.querySelector<HTMLElement>('.game3d'); if (gameRoot) void import('./features/game3d').then(module => { if (route !== 'island-viewer' || !gameRoot.isConnected) { module.stopGame3d(); return; } gameRuntime = module; module.startGame3d(state, fn => store.update(fn), () => { stopGameMode(); navigate('island'); }, () => { gameRuntime?.stopGame3d(); main.querySelector('.game3d')?.remove(); render(); }); }); }
   main.dataset.route = route;
   document.body.dataset.motion = state.preferences.motion;
   document.documentElement.dataset.theme = state.preferences.theme ?? 'system';

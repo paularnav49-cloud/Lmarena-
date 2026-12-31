@@ -314,10 +314,16 @@ test('abandoning an expedition refunds nothing and habit energy is granted once 
 
 test('snow visit energy is granted once per day and only on the snow island', () => {
   const starter = rich();
-  assert.equal(grantSnowVisitEnergy(starter, NOW), starter);
+  assert.equal(grantSnowVisitEnergy(starter, NOW), starter, 'the starter island never grants visit energy');
   const snow = travelTo({ ...starter, islands: { unlockedIds: ['starter', 'snow'], activeId: 'starter', layouts: { starter: [], snow: [] }, names: { starter: 'Home', snow: 'Snow' } } }, 'snow');
-  const again = grantSnowVisitEnergy(snow, NOW);
-  assert.equal(again, snow, 'travel already granted the first-visit energy');
+  assert.equal(snow.islands.activeId, 'snow');
+  const day = work(snow).habitEnergy['snow-visit'];
+  assert.ok(day, 'travelling to the snow island records the visit day');
+  assert.equal(work(snow).energy, work(starter).energy + 1, 'the first visit of the day adds one energy');
+  const sameDay = new Date(`${day}T12:00:00`);
+  assert.equal(grantSnowVisitEnergy(snow, sameDay), snow, 'travel already granted the first-visit energy');
+  const otherDay = grantSnowVisitEnergy(snow, new Date('2030-01-01T12:00:00'));
+  assert.equal(work(otherDay).energy, Math.min(5, work(snow).energy + 1), 'a later day grants again, up to the cap');
 });
 
 /* ------------------------------------------------------------ travel and persistence */

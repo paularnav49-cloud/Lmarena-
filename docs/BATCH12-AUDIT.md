@@ -1,6 +1,6 @@
 # Batch 12 pre-implementation audit
 
-Every fact below was read from this repository (`1.0.0-beta.5`). Nothing here is assumed.
+Every fact below was read from this repository (`1.0.0-beta.6`). Nothing here is assumed.
 
 ## 1. Existing View Island entry point
 
@@ -90,3 +90,27 @@ Batch 12 added **no** route and **no** tab.
   toasts, action bridge), `tests/batch12.test.ts`, `tests/batch12-inworld.test.ts`.
 
 No new Activity, Fragment, tab, route, second renderer or duplicate island screen exists.
+
+## Camera and pointer (section 4)
+
+| Requirement | Where it is now | How it is proven |
+| --- | --- | --- |
+| Vertical drag must rotate pitch | `look` pointer handler calls `applyLook` with the raw `dx`/`dy`; nothing discards `dy` | `tests/batch12-camera.test.ts` — swipe up lowers the camera (sky), swipe down raises it |
+| Unlimited yaw, shortest arc | `wrapYaw` keeps yaw inside one turn; `yawDelta` uses the seam the short way | wrap and seam tests |
+| Pitch about ±65° | `PITCH_MIN`/`PITCH_MAX` in `src/features/camera.ts`, used by input and easing | clamp tests drive 100 swipes past the limit |
+| Diagonals from one delta | `applyLook(look, dx, dy)` applies both axes once | diagonal equals sequential single-axis drags |
+| Frame-independent smoothing | `smoothingFor(dt) = 1 - exp(-18·dt)` used for pitch easing | 30/60/120 fps runs land within 0.01 |
+| Look never moves the player | Look returns `{yaw, pitch}` only; movement is computed from the stick | `Object.keys(look)` assertion |
+| Per-finger pointer tracking | `lookPointerId` gates `pointermove`; the joystick, look pad and buttons have separate elements | code path in `src/features/game3d.ts` |
+| Camera collision | Occlusion ray against placements plus `groundAt` clearance so the camera cannot sink into terrain or a bridge | `groundAt` tests + build |
+
+## Connected world (sections 2 and 3)
+
+| Requirement | Where it is now |
+| --- | --- |
+| Six islands in one ocean | `WORLD_ISLANDS` fixed centres, one 320-unit ocean plane at sea level |
+| Walkable bridges between neighbours | `bridgeBetween` / `bridgesFrom` / `bridgePoint`, rendered as decks with rails and ramps |
+| Locked island barrier | Deck walk limit short of the coast; translucent wall and posts at the barrier |
+| Purchase dialog | `.game-dialog` inside the landscape scene, priced from the existing island data, unlocking through `purchaseIsland` |
+| Seamless arrival | `enteredIsland` hands the island over and carries the player's position into the new frame |
+| Never fall into the ocean | `walkableAt` refuses every open-water point, so no step can leave land or deck |
