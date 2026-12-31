@@ -42,3 +42,5 @@ Prices are centralized in `src/data/living.ts`, with island purchase prices in `
 ## Manual checklist
 
 See `docs/BATCH8-TESTING.md` for migration, backup, island, pet, weather, upgrade, achievement, mission, offline and mid-range device checks.
+
+Batch 15 (economy split, work state machine, XP tools, island professions, world/UI polish) is documented in [`docs/BATCH15-WORK.md`](docs/BATCH15-WORK.md), including the file list, the real test/build results and the device checks that are still pending.
