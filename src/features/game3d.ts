@@ -254,8 +254,10 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    addBox(house,HOUSE.doorWidth,HOUSE.doorHeight,0.1,foundation+HOUSE.doorHeight/2,doorMat,0,doorZ);
    addBox(house,HOUSE.doorWidth+0.18,0.14,0.16,foundation+HOUSE.doorHeight+0.05,trimMat,0,doorZ);
    for(const sx of [-1,1])addBox(house,0.12,HOUSE.doorHeight+0.1,0.16,foundation+HOUSE.doorHeight/2,trimMat,sx*(HOUSE.doorWidth/2+0.06),doorZ);
-   addBox(house,HOUSE.doorWidth+0.5,0.2,HOUSE.stepDepth,0.1,stoneMat,0,halfD+HOUSE.stepDepth/2);
-   addBox(house,HOUSE.doorWidth+0.9,0.2,HOUSE.stepDepth,0.3,stoneMat,0,halfD+HOUSE.stepDepth/2+0.18);
+   // Three stone steps climbing to the 0.9 m plinth.
+   addBox(house,HOUSE.doorWidth+1.0,0.28,HOUSE.stepDepth,0.72,stoneMat,0,halfD+HOUSE.stepDepth*0.6);
+   addBox(house,HOUSE.doorWidth+0.75,0.3,HOUSE.stepDepth,0.45,stoneMat,0,halfD+HOUSE.stepDepth*1.4);
+   addBox(house,HOUSE.doorWidth+0.5,0.34,HOUSE.stepDepth,0.17,stoneMat,0,halfD+HOUSE.stepDepth*2.2);
    // windows: two on the front, one on each gable end, all framed
    const window=(x:number,z:number,ry:number)=>{const frame=new THREE.Group();
      addBox(frame,HOUSE.windowWidth+0.16,HOUSE.windowHeight+0.16,0.08,0,trimMat);
@@ -276,7 +278,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    for(const side of [-1,1]){
      const slope=new THREE.Mesh(new THREE.BoxGeometry(HOUSE.width+HOUSE.eaveOverhang*2,0.16,slopeLen),roofMat);
      slope.position.set(0,(eaveY+ridgeY)/2,side*(slopeRun/2));
-     slope.rotation.x=side*slopeAngle*-1;
+     slope.rotation.x=side*slopeAngle;
      slope.castShadow=true;slope.receiveShadow=true;house.add(slope);
    }
    addBox(house,HOUSE.width+HOUSE.eaveOverhang*2,0.16,0.3,ridgeY,roofMat);
