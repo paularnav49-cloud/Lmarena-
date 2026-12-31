@@ -187,6 +187,8 @@ A  HabitIsland-Batch15-Implementation-Spec.pdf   the canonical spec this batch i
 | Schema migration | v1–v6 saves load; legacy `xp` grandfathered; no progress deleted |
 | Duplicate protection | repeated claims, repeated purchases, restarts and rapid taps all covered by tests |
 | Save size | sample state serializes well under the 512 KB budget |
+| GitHub Actions | run **52919709368** on `e22a3b5`: success, artifact `HabitIsland-build` (6,620,750 B) |
+| Project ZIP | 257 files, **990,752 B** (`delivery/HabitIsland-Batch15.zip`) |
 
 ### Test groups added (`tests/batch15.test.ts`)
 
