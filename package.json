@@ -1,6 +1,6 @@
 {
   "name": "habitisland",
-  "version": "1.0.0-beta.10",
+  "version": "1.0.0-beta.11",
   "private": true,
   "description": "Grow your habits. Build your world. An offline-first Android habit management app.",
   "type": "module",
@@ -21,7 +21,9 @@
     "artwork:expansion": "python3 scripts/generate_expansion_art.py",
     "test:extraction": "python3 -m unittest discover -s tests -p '*_test.py' -v",
     "test:browser:batch8": "node tests/batch8-browser.cjs",
-    "test:browser:batch11": "node tests/batch11-browser.cjs"
+    "test:browser:batch11": "node tests/batch11-browser.cjs",
+    "bake:materials": "node --import tsx scripts/bake_materials.mjs",
+    "measure:scene": "node --import tsx scripts/measure_scene.mjs"
   },
   "engines": {
     "node": ">=22.0.0"

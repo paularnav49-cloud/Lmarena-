@@ -1,6 +1,7 @@
 import type { AppState, ResourceId, ToolId } from '../types';
 import { escapeHtml, sectionHeading, asset } from '../components/ui';
 import { icon } from '../components/icons';
+import { consumableIcon, petIcon, resourceIcon, toolIcon } from './objicons';
 import { islandDefinition } from '../data/islands';
 import { RECIPES, canAfford, cropById, cropState, farmPlots, positionedNodes, resourceEmoji, resourceName, work, activeExpedition, expeditionComplete, EXPEDITIONS, ENERGY_CAP, EXCHANGES, type NodeDefinition } from '../data/world';
 import { ACTIVITIES, SELLABLE, SELL_PRICES, activitiesFor, stationById, stationsFor, type ActivityDef } from '../data/activities';
@@ -19,6 +20,12 @@ import { saleRows, SALE_CAP } from '../data/trade';
  * ever pays on the same tap that selects it.
  */
 
+/**
+ * Batch 18 §8: a rendered thumbnail when the offscreen renderer is available, the old glyph otherwise.
+ * The fallback keeps every screen valid in tests, SSR and WebGL-less devices.
+ */
+const objectIcon = (url: string, fallback: string, size = 30): string =>
+  url ? `<img class="object-icon" src="${url}" alt="" width="${size}" height="${size}" />` : fallback;
 const XP_ICON = '<span class="currency currency--xp">✦</span>';
 const COIN_ICON = '<span class="currency currency--coins">◉</span>';
 
@@ -201,7 +208,7 @@ export function toolsPanel(state: AppState): string {
       const best = bestTool(state, definition.slot);
       const equipped = best?.id === definition.id;
       return `<article class="tool-card ${record ? 'is-owned' : ''}">
-        <span class="tool-card__icon" aria-hidden="true">${definition.icon}</span>
+        <span class="tool-card__icon" aria-hidden="true">${objectIcon(toolIcon(definition.slot, definition.tier), definition.icon, 34)}</span>
         <div class="tool-card__copy"><strong>${escapeHtml(definition.name)}</strong><small>${escapeHtml(definition.effect)}</small>
         <small class="muted">${record ? `Owned · tier ${record.tier}` : `${definition.price.toLocaleString()} XP`} · ${escapeHtml(islandDefinition(definition.islandId)?.name ?? definition.islandId)}</small></div>
         ${record
@@ -221,7 +228,7 @@ export function shopPanel(state: AppState, tab: 'tools' | 'items' = 'tools'): st
   const toolRows = toolsForIsland(islandId).map(definition => {
     const record = state.tools.owned[definition.id];
     return `<article class="shop-row ${record ? 'is-owned' : ''}">
-      <span class="shop-row__icon">${definition.icon}</span>
+      <span class="shop-row__icon">${objectIcon(toolIcon(definition.slot, definition.tier), definition.icon)}</span>
       <div class="shop-row__copy"><strong>${escapeHtml(definition.name)}</strong><small>${escapeHtml(definition.effect)}</small><small class="muted">${record ? 'Owned' : `${definition.price.toLocaleString()} XP`}</small></div>
       ${record
         ? `<span class="pill pill--completed">Owned</span>`
@@ -233,7 +240,7 @@ export function shopPanel(state: AppState, tab: 'tools' | 'items' = 'tools'): st
     const price = crop === 'wheat' ? 8 : crop === 'carrot' ? 14 : 22;
     const count = work(state).consumables[`seed-${crop}`] ?? 0;
     return `<article class="shop-row">
-      <span class="shop-row__icon">${cropById(crop)?.emoji ?? '🌱'}</span>
+      <span class="shop-row__icon">${objectIcon(resourceIcon(crop), cropById(crop)?.emoji ?? '🌱')}</span>
       <div class="shop-row__copy"><strong>${cropById(crop)?.name ?? crop} seeds</strong><small>${price} coins · you have ${count}</small></div>
       <button type="button" class="button button--${coins >= price ? 'primary' : 'secondary'}" data-action="seed-buy" data-crop="${crop}" ${coins >= price ? '' : 'disabled'}>${coins >= price ? `Buy · ${price}` : `Need ${price - coins}`}</button>
     </article>`;
@@ -273,24 +280,24 @@ export function satchelPanel(state: AppState): string {
   const pets = inventoryPets(state);
   const equipped = tools.filter(tool => tool.equipped);
   const toolRow = (tool: ReturnType<typeof inventoryTools>[number]): string => `<article class="bag-row ${tool.equipped ? 'is-equipped' : ''}" data-bag-row="tool-${tool.id}">
-      <span class="bag-row__icon" aria-hidden="true">${tool.icon}</span>
+      <span class="bag-row__icon" aria-hidden="true">${objectIcon(toolIcon(tool.slot, TOOLS.find(entry => entry.id === tool.id)?.tier ?? 0), tool.icon, 34)}</span>
       <div class="bag-row__copy"><strong>${escapeHtml(tool.name)}${tool.equipped ? ' <span class="badge">Equipped</span>' : ''}</strong><small>${escapeHtml(tool.effect)}</small><small class="muted">${escapeHtml(islandDefinition(tool.islandId)?.name ?? tool.islandId)} · ${escapeHtml(tool.slot)} slot${tool.superseded ? ' · another tool is in hand' : ''}</small></div>
       <button type="button" class="button button--${tool.equipped ? 'secondary' : 'primary'}" data-action="${tool.equipped ? 'tool-unequip' : 'tool-equip'}" data-id="${tool.id}" ${tool.equipped ? `data-slot="${tool.slot}"` : ''}>${tool.equipped ? 'Put down' : 'Equip'}</button>
     </article>`;
   const resourceRow = (row: ReturnType<typeof inventoryResources>[number]): string => {
     const price = SELL_TABLE[row.id] ?? 0;
     return `<article class="bag-row" data-bag-row="resource-${row.id}">
-      <span class="bag-row__icon" aria-hidden="true">${row.emoji}</span>
+      <span class="bag-row__icon" aria-hidden="true">${objectIcon(resourceIcon(row.id), row.emoji, 34)}</span>
       <div class="bag-row__copy"><strong>${escapeHtml(row.name)} ×${row.quantity}</strong><small>${price ? `${price} coins each at a guide` : 'Not sold by guides'}</small></div>
       ${price ? `<div class="button-row"><button type="button" class="button button--secondary" data-action="sell-resource" data-id="${row.id}" data-units="1" ${row.quantity < 1 ? 'disabled' : ''}>Sell 1</button><button type="button" class="button button--secondary" data-action="sell-resource" data-id="${row.id}" data-units="${Math.min(SALE_CAP, row.quantity)}" ${row.quantity < 2 ? 'disabled' : ''}>Sell ${Math.min(SALE_CAP, row.quantity)}</button></div>` : ''}
     </article>`;
   };
   const itemRow = (row: ReturnType<typeof inventoryItems>[number]): string => `<article class="bag-row" data-bag-row="item-${escapeHtml(row.itemId)}">
-      <span class="bag-row__icon" aria-hidden="true">${row.artwork ? `<img src="${asset(row.artwork)}" alt="" width="34" height="34" />` : '🎒'}</span>
+      <span class="bag-row__icon" aria-hidden="true">${row.artwork ? `<img src="${asset(row.artwork)}" alt="" width="34" height="34" />` : objectIcon(consumableIcon(row.itemId) || resourceIcon(row.itemId), '🎒', 34)}</span>
       <div class="bag-row__copy"><strong>${escapeHtml(row.name)} ×${row.quantity}</strong><small>${row.kind === 'consumable' ? 'Consumable · used by the farm' : `${row.placed} placed · ${row.quantity - row.placed} in the bag`}</small></div>
     </article>`;
   const petRow = (row: ReturnType<typeof inventoryPets>[number]): string => `<article class="bag-row" data-bag-row="pet-${row.id}">
-      <span class="bag-row__icon" aria-hidden="true">${row.emoji}</span>
+      <span class="bag-row__icon" aria-hidden="true">${objectIcon(petIcon(row.id), row.emoji, 34)}</span>
       <div class="bag-row__copy"><strong>${escapeHtml(row.name)}</strong><small>${escapeHtml(row.rarity)} · ${row.onThisIsland ? 'roaming this island' : 'waiting in your collection'}</small></div>
       <button type="button" class="button button--secondary" data-action="pet-place-viewer" data-id="${row.id}">${row.onThisIsland ? 'Reposition' : 'Bring here'}</button>
     </article>`;
@@ -319,7 +326,7 @@ export function guidePanel(state: AppState, islandId = state.islands.activeId): 
     return `<li data-guide-activity="${activity.id}"><strong>${escapeHtml(activity.name)}</strong> <small>${gate ? escapeHtml(gate) : 'no tool needed'} · ${activity.xp} XP${activity.coins ? ` · ${activity.coins} coins` : ''}</small></li>`;
   }).join('');
   const toolRows = guide.tools.map(tool => `<article class="bag-row ${tool.equipped ? 'is-equipped' : ''}">
-      <span class="bag-row__icon">${toolById(tool.id)?.icon ?? '🔧'}</span>
+      <span class="bag-row__icon">${objectIcon(toolIcon(toolById(tool.id)?.slot ?? 'hoe', toolById(tool.id)?.tier ?? 0), toolById(tool.id)?.icon ?? '🔧')}</span>
       <div class="bag-row__copy"><strong>${escapeHtml(tool.name)}</strong><small>${escapeHtml(tool.effect)}</small></div>
       ${!tool.owned
         ? `<button type="button" class="button button--secondary" data-action="tool-buy" data-id="${tool.id}">Buy · ${tool.price} XP</button>`

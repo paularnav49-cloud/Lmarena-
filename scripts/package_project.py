@@ -8,7 +8,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 OUTPUT = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else ROOT / 'HabitIsland-Batch8.zip'
-EXCLUDED = {'.git', 'node_modules', 'dist', 'build', '.gradle', '.idea', '.vscode', '__pycache__', '.pytest_cache', '.DS_Store'}
+EXCLUDED = {'.git', 'node_modules', 'dist', 'build', 'artifacts', '.gradle', '.idea', '.vscode', '__pycache__', '.pytest_cache', '.DS_Store'}
 
 
 def include(path):

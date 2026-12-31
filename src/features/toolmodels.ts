@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { SkillSlot } from '../types';
-import { surfaceMaterial } from './textures';
+import { materialMaps, surfaceMaterial } from './textures';
 
 /**
  * Batch 17 section 5: real geometry for tools and shelf merchandise. These are the same shapes the
@@ -28,17 +28,28 @@ let cached: { size: number; materials: PropMaterials } | undefined;
 /** Shared prop materials, keyed by texture tier so a quality change rebuilds them at the new size. */
 export function propMaterials(texSize: number): PropMaterials {
   if (cached && cached.size === texSize) return cached.materials;
+  // Batch 18 §7: the tool palette now carries real map sets instead of flat colours. Wood grain runs
+  // along the handle (the cylinder's V axis), steel shows forged wear, leather and cloth get weave.
+  const crystal = new THREE.MeshPhysicalMaterial({ color: 0xa98ef0, roughness: 0.16, metalness: 0.04, clearcoat: 0.9, clearcoatRoughness: 0.08, envMapIntensity: 1.6, transparent: true, opacity: 0.92 });
+  const crystalMaps = materialMaps('crystal', texSize, 1);
+  if (crystalMaps) {
+    crystal.normalMap = crystalMaps.normal;
+    crystal.normalScale.set(0.5, 0.5);
+    if (crystalMaps.emissive) crystal.emissiveMap = crystalMaps.emissive;
+    crystal.emissive = new THREE.Color(0x4a2f8a);
+    crystal.emissiveIntensity = 0.55;
+  }
   const materials: PropMaterials = {
-    wood: surfaceMaterial({ kind: 'wood', color: 0x9a7248, roughness: 0.78, metalness: 0.02, repeat: 2, size: texSize, bump: 0.03 }),
-    metal: surfaceMaterial({ kind: 'grain', color: 0xbfc4c9, roughness: 0.35, metalness: 0.72, repeat: 1, size: texSize, bump: 0.02 }),
-    iron: new THREE.MeshStandardMaterial({ color: 0x5f666d, roughness: 0.52, metalness: 0.65 }),
-    stone: surfaceMaterial({ kind: 'rock', color: 0x9fa094, roughness: 0.85, repeat: 2, size: texSize, bump: 0.04 }),
-    crystal: new THREE.MeshPhysicalMaterial({ color: 0xa98ef0, roughness: 0.14, metalness: 0.04, clearcoat: 0.9, clearcoatRoughness: 0.08, envMapIntensity: 1.6, transparent: true, opacity: 0.92 }),
-    cloth: new THREE.MeshStandardMaterial({ color: 0xc9b48a, roughness: 0.95 }),
-    leather: new THREE.MeshStandardMaterial({ color: 0x6b4a30, roughness: 0.82 }),
-    ceramic: new THREE.MeshStandardMaterial({ color: 0xc98a63, roughness: 0.62 }),
+    wood: surfaceMaterial({ kind: 'wood', color: 0x9a7248, roughness: 0.76, metalness: 0.02, repeat: 2, size: texSize, bump: 0.035 }),
+    metal: surfaceMaterial({ kind: 'steel', color: 0xbfc4c9, roughness: 0.34, metalness: 0.78, repeat: 1, size: texSize, bump: 0.02 }),
+    iron: surfaceMaterial({ kind: 'iron', color: 0x5f666d, roughness: 0.5, metalness: 0.68, repeat: 1, size: texSize, bump: 0.03 }),
+    stone: surfaceMaterial({ kind: 'rock', color: 0x9fa094, roughness: 0.85, repeat: 2, size: texSize, bump: 0.045 }),
+    crystal,
+    cloth: surfaceMaterial({ kind: 'fabric', color: 0xc9b48a, roughness: 0.95, repeat: 3, size: texSize, bump: 0.02 }),
+    leather: surfaceMaterial({ kind: 'leather', color: 0x6b4a30, roughness: 0.8, repeat: 2, size: texSize, bump: 0.03 }),
+    ceramic: surfaceMaterial({ kind: 'plaster', color: 0xc98a63, roughness: 0.6, repeat: 2, size: texSize, bump: 0.02 }),
     glass: new THREE.MeshPhysicalMaterial({ color: 0xbfe3ef, roughness: 0.1, metalness: 0.02, transparent: true, opacity: 0.55, envMapIntensity: 1.4 }),
-    gold: new THREE.MeshStandardMaterial({ color: 0xd9b25c, roughness: 0.28, metalness: 0.8 })
+    gold: surfaceMaterial({ kind: 'steel', color: 0xd9b25c, roughness: 0.26, metalness: 0.82, repeat: 1, size: texSize, bump: 0.02 })
   };
   cached = { size: texSize, materials };
   return materials;

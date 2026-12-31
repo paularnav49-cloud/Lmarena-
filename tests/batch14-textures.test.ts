@@ -99,14 +99,15 @@ test('rocks are irregular, and canopies are several offset clusters rather than 
 
 test('the viewer applies textures and wind to the world instead of flat colours', () => {
   const text = source('src/features/game3d.ts');
-  assert.match(text, /surfaceMaterial\(\{kind:'wood'/, 'shared wood is textured');
+  assert.match(text, /surfaceMaterial\(\{kind:'wood/, 'shared wood is textured');
   assert.match(text, /surfaceMaterial\(\{kind:'bark'/, 'trunks use the bark grain texture');
-  assert.match(text, /texture\('grass',texSize,/, 'terrain uses the grass texture');
-  assert.match(text, /texture\('sand',texSize,/, 'desert terrain uses a sand texture');
-  assert.match(text, /texture\('snow',texSize,/, 'snow island keeps a snow texture');
-  assert.match(text, /texture\('lava',texSize,/, 'volcanic island has static lava seams');
-  assert.match(text, /texture\('crystal',texSize,/, 'crystal island has a crystal texture');
-  assert.match(text, /grassTuftGeometry\(/, 'grass is a real tuft geometry');
-  assert.match(text, /InstancedMesh\(tuft/, 'grass is instanced, not one mesh per blade');
+  // Batch 18: the land is one neutral detail material tinted per vertex by five biome pigments, so the
+  // island theme now shows up in the palette rather than in a per-theme texture lookup.
+  assert.match(text, /surfaceMaterial\(\{kind:'detail'/, 'terrain uses the neutral detail map set');
+  assert.match(text, /const dryGrowth=new THREE\.Color\(theme==='desert'/, 'desert palette exists');
+  assert.match(text, /const shoreSand=new THREE\.Color/, 'shore sand band exists');
+  assert.match(text, /const rockTint=new THREE\.Color/, 'slope rock blend exists');
+  assert.match(text, /grassCardGeometry\(/, 'grass uses atlas cards');
+  assert.match(text, /InstancedMesh\(geometry,grassMaterial/, 'grass is instanced, not one mesh per blade');
   assert.match(text, /disposeTextures\(\)/, 'textures are released when the scene closes');
 });

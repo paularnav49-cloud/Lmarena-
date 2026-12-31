@@ -64,7 +64,10 @@ test('all six islands render with the same lighting rig and their own terrain ma
   const themes = ['green', 'forest', 'desert', 'snow', 'volcanic', 'crystal'];
   for (const theme of themes) assert.match(game, new RegExp(`theme==='${theme}'`), `${theme} theme branch exists`);
   assert.equal((game.match(/createDaylight\(/g) ?? []).length, 1, 'one daylight rig for the whole viewer');
-  assert.match(game, /snowMat|texture\('snow'/);
+  // Batch 18: every island now shares one neutral detail terrain material and differs by palette,
+  // so the snow island is identified by its pigment blend rather than a separate snow texture.
+  assert.match(game, /surfaceMaterial\(\{kind:'detail'/);
+  assert.match(game, /const dryGrowth=new THREE\.Color\(theme==='desert'/);
   assert.doesNotMatch(game, /snowflake|snowfall|snowParticles/i, 'snow island has no snowfall');
 });
 

@@ -14,6 +14,10 @@ export interface OceanOptions {
   sunDirection: { x: number; y: number; z: number };
   /** Sea level in world units. */
   level: number;
+  /** Batch 18: seamless chop normals, sampled twice. */
+  normalMap?: THREE.Texture;
+  /** Batch 18: seamless noise used for foam shapes and shallow caustics. */
+  foamMap?: THREE.Texture;
 }
 
 export interface OceanRig {
@@ -78,6 +82,10 @@ const fragmentShader = /* glsl */ `
   uniform vec3 uSunColor;
   uniform vec3 uIsland[${MAX_ISLANDS}];
   uniform int uIslandCount;
+  uniform sampler2D uNormalMap;
+  uniform sampler2D uFoamMap;
+  uniform float uNormalScale;
+  uniform float uFoamStrength;
 
   varying vec3 vWorld;
   varying vec3 vNormal;
@@ -109,11 +117,23 @@ const fragmentShader = /* glsl */ `
     float shelf = 1.0 - smoothstep(18.0, 70.0, d);
     vec3 water = mix(uDeep, uMid, shelf);
     water = mix(water, uShallow, pow(shallow, 1.35));
+    // Shallow-water caustics: interference of the two noise samples, fading out before the shelf.
+    float caustic = foamA * foamB;
+    water += vec3(0.10, 0.14, 0.11) * pow(caustic, 1.6) * (1.0 - smoothstep(0.0, 10.0, d)) * 0.9;
 
-    // ---- fine surface ripples (two scales of animated normal perturbation)
+    // ---- Batch 18: two scrolling samples of a seamless chop normal map over the analytic swell.
+    // Different scales and opposite drift directions stop the pattern from reading as scrolling cloth.
+    vec3 chopA = texture2D(uNormalMap, p * 0.032 + uTime * vec2(0.0185, 0.0112)).xyz * 2.0 - 1.0;
+    vec3 chopB = texture2D(uNormalMap, p * 0.086 - uTime * vec2(0.0121, 0.0187)).xyz * 2.0 - 1.0;
+    normal = normalize(normal + vec3(chopA.x + chopB.x, 0.0, chopA.y + chopB.y) * uNormalScale);
+    // Slow secondary swell keeps the horizon from looking like a still pond.
     float rippleA = sin(p.x * 1.7 + uTime * 1.9) * cos(p.y * 1.3 - uTime * 1.45);
-    float rippleB = sin((p.x + p.y) * 3.4 - uTime * 2.7);
-    normal = normalize(normal + vec3(rippleA * 0.045, 0.0, rippleB * 0.035));
+    normal = normalize(normal + vec3(rippleA * 0.022, 0.0, 0.0));
+
+    // Foam and caustic noise, two scales, scrolled in different directions.
+    float foamA = texture2D(uFoamMap, p * 0.055 + uTime * vec2(0.013, -0.007)).r;
+    float foamB = texture2D(uFoamMap, p * 0.155 - uTime * vec2(0.006, 0.017)).r;
+    float foamField = foamA * 0.62 + foamB * 0.5;
 
     // ---- fresnel: more sky at grazing angles, more water colour looking down
     float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 3.2);
@@ -122,17 +142,19 @@ const fragmentShader = /* glsl */ `
 
     // ---- sun glitter: one golden band aligned with the fixed sun, broken up by noise
     vec3 reflected = reflect(-uSunDir, normal);
-    float spec = pow(max(dot(reflected, viewDir), 0.0), 120.0);
+    float spec = pow(max(dot(reflected, viewDir), 0.0), mix(90.0, 260.0, foamB));
     float sparkle = 0.55 + 0.45 * hash(floor(p * 2.2) + floor(uTime * 1.6));
     float glint = spec * (0.6 + 1.8 * sparkle);
     water += uSunColor * glint;
 
-    // ---- foam: a breathing ring at the shoreline, strongest against the coast
-    float foamBand = 1.0 - smoothstep(0.2, 3.4, d);
-    float foamNoise = 0.55 + 0.45 * sin(p.x * 2.3 + uTime * 1.1) * cos(p.y * 1.9 - uTime * 0.9);
-    float foam = clamp(foamBand * foamNoise + foamBand * 0.35, 0.0, 1.0);
-    foam += (1.0 - smoothstep(3.4, 6.5, d)) * 0.16 * (0.5 + 0.5 * sin(uTime * 0.9 + p.x * 0.4));
-    water = mix(water, uFoam, clamp(foam, 0.0, 0.95));
+    // ---- Batch 18 foam: ragged noise lace at the shoreline, a soft wash just outside it, and
+    // whitecaps on the crests. The band width breathes with the noise instead of forming a clean ring.
+    float foamBand = 1.0 - smoothstep(0.1, 2.6 + foamB * 2.4, d);
+    float foam = smoothstep(0.34, 0.82, foamField + foamBand * 0.45) * foamBand;
+    foam += (1.0 - smoothstep(3.0, 7.5, d)) * 0.22 * smoothstep(0.3, 0.75, foamA);
+    foam += smoothstep(0.55, 1.05, vCrest * 2.2) * 0.3 * smoothstep(0.35, 0.8, foamB);
+    foam *= uFoamStrength;
+    water = mix(water, uFoam, clamp(foam, 0.0, 0.92));
 
     // ---- atmospheric fade into the warm horizon, independent of the scene fog
     float viewDistance = length(cameraPosition - vWorld);
@@ -161,11 +183,19 @@ export function createOcean(options: OceanOptions): OceanRig {
     return island ? new THREE.Vector3(island.x, island.z, island.r) : new THREE.Vector3(0, 0, 0);
   });
 
+  const fallbackNormal = new THREE.DataTexture(new Uint8Array([128, 128, 255, 255]), 1, 1, THREE.RGBAFormat);
+  fallbackNormal.needsUpdate = true;
+  const fallbackFoam = new THREE.DataTexture(new Uint8Array([160]), 1, 1, THREE.RedFormat);
+  fallbackFoam.needsUpdate = true;
   const material = new THREE.ShaderMaterial({
     vertexShader,
     fragmentShader,
     uniforms: {
       uTime: { value: 0 },
+      uNormalMap: { value: options.normalMap ?? fallbackNormal },
+      uFoamMap: { value: options.foamMap ?? fallbackFoam },
+      uNormalScale: { value: 0.55 },
+      uFoamStrength: { value: 1 },
       uAmplitude: { value: options.quality === 'low' ? 0.75 : 1 },
       uSunDir: { value: new THREE.Vector3(options.sunDirection.x, options.sunDirection.y, options.sunDirection.z).normalize() },
       uSunColor: { value: new THREE.Color(0xffd9a0) },
@@ -195,6 +225,8 @@ export function createOcean(options: OceanOptions): OceanRig {
     dispose(): void {
       geometry.dispose();
       material.dispose();
+      fallbackNormal.dispose();
+      fallbackFoam.dispose();
     }
   };
 }

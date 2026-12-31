@@ -99,3 +99,219 @@ export function canopyOffsets(height: number, seed: number): { x: number; y: num
   }
   return offsets;
 }
+
+/* ------------------------------------------------------------------ Batch 18: foliage atlases */
+
+export const GRASS_VARIANTS = 6;
+export const LEAF_VARIANTS = 4;
+
+const atlasSeed = (index: number): number => 9001 + index * 137;
+
+/**
+ * A grass atlas: six clumps of tapered, bent blades painted into one canvas with an alpha channel.
+ * Cards sample one cell each, so a single texture covers every tuft and the whole grass field stays at
+ * a handful of draw calls.
+ */
+export function grassAtlasCanvas(size = 512): HTMLCanvasElement | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return undefined;
+  ctx.clearRect(0, 0, size, size);
+  const cell = size / GRASS_VARIANTS;
+  const palette = ['#5f9440', '#6ea44a', '#7fb254', '#4f7f36', '#93a851', '#a89a4e'];
+  for (let variant = 0; variant < GRASS_VARIANTS; variant += 1) {
+    const random = mulberry32(atlasSeed(variant));
+    const x0 = variant * cell;
+    const baseX = x0 + cell / 2;
+    const baseY = size - 2;
+    const blades = 9 + Math.floor(random() * 5);
+    for (let blade = 0; blade < blades; blade += 1) {
+      const spread = (random() - 0.5) * cell * 0.82;
+      const height = size * (0.42 + random() * 0.5);
+      const lean = spread * (0.5 + random() * 0.5) * 1.6;
+      const width = Math.max(1.4, cell * (0.022 + random() * 0.03));
+      const colour = palette[Math.floor(random() * palette.length)];
+      const shade = 0.82 + random() * 0.3;
+      ctx.strokeStyle = colour;
+      ctx.globalAlpha = 0.92;
+      ctx.lineCap = 'round';
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(baseX + spread * 0.3, baseY);
+      ctx.quadraticCurveTo(baseX + spread * 0.6 + lean * 0.35, baseY - height * 0.55, baseX + spread + lean, baseY - height);
+      ctx.stroke();
+      // A soft highlight along one side sells the blade's roundness at a distance.
+      ctx.strokeStyle = `rgba(255,255,255,${0.1 * shade})`;
+      ctx.lineWidth = Math.max(0.8, width * 0.4);
+      ctx.beginPath();
+      ctx.moveTo(baseX + spread * 0.3 + width * 0.3, baseY);
+      ctx.quadraticCurveTo(baseX + spread * 0.6 + lean * 0.35 + width * 0.3, baseY - height * 0.55, baseX + spread + lean + width * 0.2, baseY - height);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
+  return canvas;
+}
+
+/**
+ * A leaf-cluster atlas: rounded clumps of small leaves with ragged edges, so a card reads as foliage
+ * rather than as a painted square. Alpha-tested, never blended.
+ */
+export function leafAtlasCanvas(size = 512): HTMLCanvasElement | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return undefined;
+  ctx.clearRect(0, 0, size, size);
+  const cols = 2;
+  const cell = size / cols;
+  const palette = ['#3f7237', '#4d8340', '#5d9448', '#6ba452', '#34602e'];
+  for (let variant = 0; variant < LEAF_VARIANTS; variant += 1) {
+    const random = mulberry32(atlasSeed(variant + 40));
+    const cx = (variant % cols) * cell + cell / 2;
+    const cy = Math.floor(variant / cols) * cell + cell / 2;
+    const leaves = 34 + Math.floor(random() * 14);
+    for (let leaf = 0; leaf < leaves; leaf += 1) {
+      const angle = random() * Math.PI * 2;
+      const radius = Math.pow(random(), 0.62) * cell * 0.44;
+      const lx = cx + Math.cos(angle) * radius;
+      const ly = cy + Math.sin(angle) * radius * 0.92;
+      const length = cell * (0.045 + random() * 0.05);
+      const width = length * (0.42 + random() * 0.26);
+      const tint = palette[Math.floor(random() * palette.length)];
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(angle + (random() - 0.5) * 0.8);
+      ctx.fillStyle = tint;
+      ctx.globalAlpha = 0.86 + random() * 0.14;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, length, width, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Midrib keeps individual leaves legible when the camera is close.
+      ctx.strokeStyle = 'rgba(20,40,16,0.35)';
+      ctx.lineWidth = Math.max(0.6, length * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(-length * 0.8, 0);
+      ctx.lineTo(length * 0.8, 0);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.globalAlpha = 1;
+  }
+  return canvas;
+}
+
+const atlasCache = new Map<string, THREE.Texture>();
+
+function atlasTexture(kind: 'grass' | 'leaves', size: number): THREE.Texture | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const key = `${kind}-${size}`;
+  const hit = atlasCache.get(key);
+  if (hit) return hit;
+  const canvas = kind === 'grass' ? grassAtlasCanvas(size) : leafAtlasCanvas(size);
+  if (!canvas) return undefined;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.ClampToEdgeWrapping;
+  texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  atlasCache.set(key, texture);
+  return texture;
+}
+
+export function grassAtlasTexture(size = 512): THREE.Texture | undefined {
+  return atlasTexture('grass', size);
+}
+
+export function leafAtlasTexture(size = 512): THREE.Texture | undefined {
+  return atlasTexture('leaves', size);
+}
+
+export function disposeFoliage(): void {
+  atlasCache.forEach(texture => texture.dispose());
+  atlasCache.clear();
+}
+
+/**
+ * A grass card: two quads crossed at right angles, UV-mapped to one atlas cell. Crossed cards read as
+ * volume from every angle, and the alpha cut-out gives real blade silhouettes.
+ */
+export function grassCardGeometry(variant: number, height = 0.34, width = 0.42): THREE.BufferGeometry {
+  const cell = 1 / GRASS_VARIANTS;
+  const u0 = variant * cell + cell * 0.03;
+  const u1 = (variant + 1) * cell - cell * 0.03;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const quad = (ax: number, az: number, bx: number, bz: number, nx: number, nz: number): void => {
+    const base = positions.length / 3;
+    positions.push(ax, 0, az, bx, 0, bz, bx, height, bz, ax, height, az);
+    for (let i = 0; i < 4; i += 1) normals.push(nx, 0.35, nz);
+    uvs.push(u0, 1, u1, 1, u1, 0, u0, 0);
+    indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  const half = width / 2;
+  quad(-half, 0, half, 0, 0, 1);
+  quad(0, -half, 0, half, 1, 0);
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+export interface CanopyBlob { x: number; y: number; z: number; r: number }
+
+/**
+ * Merge every canopy blob into one card mesh: three crossed quads per blob, each mapped to a leaf
+ * cluster cell. One geometry and one material per tree keeps the draw calls flat while the silhouette
+ * becomes ragged foliage instead of a smooth ball.
+ */
+export function canopyCardGeometry(blobs: CanopyBlob[], seed = 1): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+  const cell = 1 / 2;
+  blobs.forEach((blob, index) => {
+    const variant = (index + seed) % LEAF_VARIANTS;
+    const u0 = (variant % 2) * cell + 0.01;
+    const u1 = (variant % 2) * cell + cell - 0.01;
+    const v0 = Math.floor(variant / 2) * cell + 0.01;
+    const v1 = Math.floor(variant / 2) * cell + cell - 0.01;
+    const size = blob.r * 2.15;
+    for (let card = 0; card < 3; card += 1) {
+      const angle = (card / 3) * Math.PI + index * 0.4;
+      const dx = Math.cos(angle) * size * 0.5;
+      const dz = Math.sin(angle) * size * 0.5;
+      const nx = Math.sin(angle);
+      const nz = Math.cos(angle);
+      const base = positions.length / 3;
+      positions.push(
+        blob.x - dx, blob.y - size * 0.42, blob.z - dz,
+        blob.x + dx, blob.y - size * 0.42, blob.z + dz,
+        blob.x + dx, blob.y + size * 0.52, blob.z + dz,
+        blob.x - dx, blob.y + size * 0.52, blob.z - dz
+      );
+      for (let vertex = 0; vertex < 4; vertex += 1) normals.push(nx * 0.4, 0.9, nz * 0.4);
+      uvs.push(u0, v1, u1, v1, u1, v0, u0, v0);
+      indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+  });
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
+}

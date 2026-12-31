@@ -253,7 +253,7 @@ test('the ocean is one shader mesh with waves, depth colour, foam, fresnel and s
   assert.ok(ocean.mesh instanceof THREE.Mesh);
   assert.equal(ocean.mesh.material instanceof THREE.ShaderMaterial, true, 'one draw call, one material');
   const uniforms = (ocean.mesh.material as THREE.ShaderMaterial).uniforms;
-  for (const name of ['uTime', 'uSunDir', 'uShallow', 'uMid', 'uDeep', 'uFoam', 'uIsland', 'uIslandCount']) {
+  for (const name of ['uTime', 'uSunDir', 'uShallow', 'uMid', 'uDeep', 'uFoam', 'uIsland', 'uIslandCount', 'uNormalMap', 'uFoamMap']) {
     assert.ok(uniforms[name], `uniform ${name} exists`);
   }
   assert.equal(uniforms.uIslandCount.value, 2);
@@ -268,7 +268,7 @@ test('the ocean is one shader mesh with waves, depth colour, foam, fresnel and s
   assert.equal(uniforms.uTime.value, 12.5);
 
   const game = source('src/features/game3d.ts');
-  assert.match(game, /createOcean\(\{quality,islands:oceanIslands,sunDirection:SUN_DIRECTION,level:OCEAN_Y-0\.24\}\)/, 'the ocean is installed in the scene');
+  assert.match(game, /createOcean\(\{quality,islands:oceanIslands,sunDirection:SUN_DIRECTION,level:OCEAN_Y-0\.24,normalMap:/, 'the ocean is installed in the scene');
   assert.match(game, /ocean\.update\(now\/1000\)/);
   assert.doesNotMatch(game, /waterPos\.setY/, 'the CPU vertex loop is gone');
   ocean.dispose();
@@ -290,10 +290,13 @@ test('the ocean covers the whole world and stays inside the camera far plane', (
 /* ------------------------------------------------------------ A4/A5: depth and performance */
 
 test('major surfaces carry height detail and trees have real branches', () => {
+  // Batch 18: the single bump pass became a full map set (normal + roughness driven by the height
+  // field). The bark still carries the strongest relief, expressed as a normal-scale weight now.
   const textures = source('src/features/textures.ts');
-  assert.match(textures, /export function bumpTexture/, 'bump maps exist');
-  assert.match(textures, /material\.bumpMap = bumpTexture/, 'surfaceMaterial applies them');
-  assert.match(textures, /bumpCache/, 'bump maps are cached, not rebuilt per object');
+  assert.match(textures, /export function bumpTexture/, 'height maps remain available');
+  assert.match(textures, /material\.normalMap = maps\.normal/, 'surfaceMaterial applies tangent-space normals');
+  assert.match(textures, /material\.roughnessMap = maps\.roughness/, 'surfaceMaterial applies roughness');
+  assert.match(textures, /const mapCache = new Map/, 'map sets are cached, not rebuilt per object');
   const game = source('src/features/game3d.ts');
   for (const kind of ['bark', 'wood', 'roof', 'rock']) {
     assert.match(game, new RegExp(`kind:'${kind}'`), `${kind} is textured`);
@@ -304,15 +307,22 @@ test('major surfaces carry height detail and trees have real branches', () => {
   assert.match(game, /branch\.quaternion\.setFromUnitVectors/, 'branches are aimed at their foliage cluster');
 });
 
-test('the texture budget still holds after adding bump maps', () => {
+test('the material budget still holds with albedo, normal, roughness, height and metal maps', () => {
+  // Per material: albedo at S, normal at S/2, roughness and height at S/4, metalness at S/4. The
+  // scene shares roughly a dozen surface kinds, so this is the worst realistic case.
+  const perMaterial = (size: number): number =>
+    textureMemoryMb(size, 1) +
+    textureMemoryMb(Math.round(size / 2), 1) +
+    textureMemoryMb(Math.round(size / 4), 1) +
+    textureMemoryMb(Math.round(size / 4), 1) +
+    textureMemoryMb(Math.round(size / 4), 1);
   for (const quality of ['low', 'medium', 'high'] as const) {
-    const albedo = textureMemoryMb(TEXTURE_SIZE[quality], 16);
-    const bump = textureMemoryMb(TEXTURE_SIZE[quality], 10);
-    assert.ok(albedo + bump <= TEXTURE_BUDGET_MB[quality], `${quality} albedo + bump fits the ceiling`);
+    assert.ok(perMaterial(TEXTURE_SIZE[quality]) * 12 <= TEXTURE_BUDGET_MB[quality], `${quality}: 12 full material sets fit the ceiling`);
   }
-  assert.equal(bumpTexture('bark', 256), undefined, 'no canvas means no bump map, and no crash');
+  assert.equal(bumpTexture('bark', 256), undefined, 'no canvas means no maps, and no crash');
   const material = surfaceMaterial({ kind: 'rock', color: 0x888888, bump: 0.04 });
-  assert.equal(material.bumpScale, 0.04);
+  assert.equal(material.normalMap, null, 'without a canvas the material stays flat but valid');
+  assert.equal(material.bumpScale, 1, 'the default bump scale is untouched');
   material.dispose();
 });
 
