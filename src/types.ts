@@ -186,7 +186,14 @@ export interface AppState {
   inventory: InventoryItem[];
   purchases: PurchaseTransaction[];
   pets: { owned: string[]; placements: Record<string, PetPlacement[]> };
-  world: { upgrades: Record<string, number>; weather: 'auto' | 'sunshine' | 'rain' | 'fog' | 'snowfall' | 'falling-leaves'; dayNightAuto: boolean; phase: 'morning' | 'afternoon' | 'sunset' | 'night'; work: WorldWork };
+  world: {
+    upgrades: Record<string, number>;
+    /** Batch 13: the world is permanently in daylight. Kept as fixed literals so no code path can reintroduce weather or a night phase. */
+    weather: 'sunshine';
+    dayNightAuto: false;
+    phase: 'day';
+    work: WorldWork;
+  };
   achievements: { claimed: string[] };
   missions: { date: string; claimed: string[] };
 }

@@ -19,6 +19,7 @@ import { icon } from './components/icons';
 import { asset, escapeHtml } from './components/ui';
 import { calendarMarkup } from './components/calendar';
 import { closeModal, openModal, toast } from './components/modal';
+import { saveQuality, type Quality } from './features/quality';
 import { homeScreen } from './features/home';
 import { applyHabitEffects, runWorkAction } from './data/world';
 import { defaultIslandView, islandScreen, islandViewerScreen, gameModeScreen } from './features/island';
@@ -27,7 +28,7 @@ import { shopScreen, shopPreview, type ShopFilter } from './features/shop';
 import { progressScreen, habitHistoryContent, moveWeek } from './features/progress';
 import { settingsScreen, profileForm, islandForm, backupContent } from './features/settings';
 import { onboardingContent } from './features/onboarding';
-import { achievementsScreen, dailyMissionsScreen, buyPet, togglePet, upgradeIsland, setWeather, setDayNight, claimAchievement, claimMission, placePetAt, petPlacementError, removePet } from './data/living';
+import { achievementsScreen, dailyMissionsScreen, buyPet, togglePet, upgradeIsland, claimAchievement, claimMission, placePetAt, petPlacementError, removePet } from './data/living';
 import { setTestingCoinBalance, MAX_TEST_COINS } from './data/developer';
 import { rewardHistoryContent } from './features/rewards';
 
@@ -439,10 +440,8 @@ document.addEventListener('change', event => {
   if (target.name === 'onceDate') { if (validDate(target.value)) { const date = target.value; calendarCursor = monthCursor(date); requestAnimationFrame(() => refreshCalendar(monthCursor(date), date)); } }
   if (target.name === 'categoryFilter') { categoryFilter = target.value; render(); }
   if (target.name === 'historyFilter') { historyFilter = target.value; render(); }
+  if (target.dataset.setting === 'graphics') { saveQuality(target.value as Quality); toast('Graphics quality saved for this device.'); }
   if (target.dataset.setting === 'theme') store.update(state => ({...state,preferences:{...state.preferences,theme:target.value as 'system'|'light'|'dark'}}));
-  if (target.dataset.setting === 'weather') store.update(state=>setWeather(state,target.value as any));
-  if (target.dataset.setting === 'dayNightAuto') store.update(state=>setDayNight(state,(target as HTMLInputElement).checked));
-  if (target.dataset.setting === 'phase') store.update(state=>setDayNight(state,false,target.value as any));
   if (target.dataset.setting === 'reminderTime' && /^([01]\d|2[0-3]):[0-5]\d$/.test(target.value)) store.update(state => ({...state,preferences:{...state.preferences,reminderTime:target.value}}));
 });
 document.addEventListener('input', event => {
