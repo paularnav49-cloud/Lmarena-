@@ -188,3 +188,13 @@ body.island-viewer-open{overflow:hidden}.island-viewer-open .app-header,.island-
 .game3d.is-working .game-look{pointer-events:none}
 @media(orientation:portrait){.game-work{width:calc(100vw - 24px);left:12px;right:12px;top:calc(max(12px,env(safe-area-inset-top)) + 52px)}.game-work-toggle{right:12px;top:calc(max(12px,env(safe-area-inset-top)) + 42px)}}
 @media(max-width:520px){.game-work-toggle{right:max(150px,calc(env(safe-area-inset-right) + 138px));padding:8px 10px;font-size:12px}}
+.game-dialog{position:absolute;inset:0;z-index:9;display:grid;place-items:center;padding:16px;background:#040c14a8;pointer-events:auto}
+.game-dialog__card{width:min(460px,88vw);max-height:86vh;overflow:auto;background:#101f2e;border:1px solid #ffffff24;border-radius:16px;padding:18px 20px;color:#EAF2F8;box-shadow:0 18px 50px #00000073;text-align:center}
+.game-dialog__eyebrow{font-size:11px;letter-spacing:.16em;color:#8FD6FF;font-weight:700}
+.game-dialog__card h2{margin:6px 0 8px;font-size:20px}
+.game-dialog__card p{margin:0 0 10px;font-size:13px;line-height:1.45;color:#C7D5E2}
+.game-dialog__stats{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;font-size:12px;color:#9FE2B6;margin:2px 0 10px}
+.game-dialog__stats span{background:#ffffff12;border-radius:999px;padding:4px 10px}
+.game-dialog__note--warn{color:#FFB59F}
+.game-dialog__actions{display:flex;gap:10px;justify-content:center;margin-top:6px}
+.game-dialog .button{min-height:40px}

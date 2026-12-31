@@ -1,4 +1,4 @@
-# Batch 12 on the beta.4 base
+# Batch 12 on the beta.4 base — `1.0.0-beta.6`
 
 This release rebuilds Batch 12 **on the app that actually ships**. The APK was never built from the
 repository source: `.github/workflows/build-all.yml` deliberately unzipped `HabitIsland-Batch11.zip`
@@ -21,6 +21,9 @@ pets, living weather, native `GameOrientationPlugin`.
 
 | Spec section | Delivered |
 | --- | --- |
+| 2. One connected ocean world | `src/data/worldmap.ts` — the same six islands at fixed world coordinates in **one ocean**, ordinary neighbours joined by **walkable bridges**, a shared `groundAt` that reports island / bridge deck / open water, and a hand-over so stepping onto a neighbour's shore makes it the active island with the player's position preserved |
+| 3. Locked islands as barriers | A physical barrier at the end of every locked bridge; walking into it opens an **in-view purchase dialog** (price, balance, what remains, or how many coins are missing). Unlocking reuses the existing `purchaseIsland` path, removes the barrier in place and never charges twice |
+| 4. Camera and pointer root cause | `src/features/camera.ts` — yaw/pitch from one delta per event, shortest-arc yaw wrap, pitch clamped to about ±65°, frame-independent `1 - exp(-18·dt)` smoothing, per-finger pointer-ID tracking on the look surface, camera kept out of the terrain and bridge decks, reset behind the player |
 | 7. Global inventory root cause | `src/data/inventory.ts` — one ownership list, one placement per object across all islands, satchel with location, idempotent `repairItemState` that restores ownership older 3D builds dropped and removes second copies |
 | 10. Starter farming | Six plots, wheat/carrot/pumpkin, plant → water → grow → harvest, four visible stages, timestamp growth, no early or double harvest, habit boost once per habit per day |
 | 11. Forest gathering | 8 resource trees and 5 stone deposits with markers, yield feedback, 4 h regeneration and single credit per collection |
@@ -56,14 +59,18 @@ Activity was added.
 
 ## Known gaps (reported, not hidden)
 
-- **Section 2 (one connected ocean world with bridges between islands)** is not rebuilt. Travel
-  between islands uses the Fast travel hub and the existing island selection; each island is still
-  its own scene rather than one continuous landmass. This is the largest remaining piece of the
-  spec and needs the renderer work that the 2D-era repository never had.
-- **Sections 3–6** (barrier walls with proximity purchase dialogs, camera root-cause rewrite,
-  joystick rewrite, blue stickman animation) are the beta.4 implementations, unchanged. They were
-  not re-implemented because the shipped app already has them and no defect was reproducible here.
+- **One island is still loaded at a time.** All six islands now share one ocean and one world
+  coordinate system, the neighbours are joined by real walkable bridges, and the arrival is seamless
+  to the player, but the scene graph is rebuilt on arrival instead of streaming every island at
+  once. That keeps the frame budget flat on phones; it is a deliberate scope choice, not a missing
+  feature.
+- **Sections 5, 6, 9, 17** (joystick feel, blue stickman animation and model detail, object scale,
+  day/night and weather) keep the beta.4 implementations. They were reviewed, not rewritten: no
+  reproducible defect was found and the release notes claim nothing more than that.
 - **R23-04 and R23-05 are omitted.**
+- **No device was available while building this.** Every claim above is verified by the test suite,
+  `tsc --noEmit` and a production build in this repository; camera *feel* and bridge widths are the
+  two things that still need your thumbs on the APK.
 - Browser smoke scripts (`npm run test:browser:*`) need a real Chromium and cannot run in this
   environment; `npm test`, `tsc --noEmit` and `npm run build` are green instead.
 
@@ -71,6 +78,11 @@ Activity was added.
 
 ```
 npx tsc --noEmit   # clean
-npm test           # 124 tests, 124 pass (96 inherited from beta.4, 28 new in tests/batch12.test.ts)
+npm test           # 159 tests, 159 pass
 npm run build      # vite build + PWA, 68 offline assets
+
+Test files: `tests/batch12.test.ts` (28 world/economy), `tests/batch12-inworld.test.ts` (in-world
+drawer/prompt/action bridge), `tests/batch12-dom.test.ts` (landscape HUD DOM harness),
+`tests/batch12-world.test.ts` (10 connected-world/bridge/barrier tests),
+`tests/batch12-camera.test.ts` (9 camera and pointer tests, including the eight-swipe sign table).
 ```
