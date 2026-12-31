@@ -96,15 +96,17 @@ jobs:
       - name: Signing material diagnostics
         env:
           KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          LEGACY_KEY: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           STORE: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEYPASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          echo "::warning::signing material lengths: key=${#KEY} store=${#STORE} alias=${#ALIAS} keypass=${#KEYPASS}"
+          echo "::warning::signing material lengths: key=${#KEY} legacy_key=${#LEGACY_KEY} store=${#STORE} alias=${#ALIAS} keypass=${#KEYPASS}"
 
       - name: Prepare stable signing key
         env:
           SIGNING_KEY_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          LEGACY_KEY_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           SIGNING_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -112,6 +114,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The historical keystore secret (DEBUG_KEYSTORE_BASE64, used by build-all.yml) is accepted as a
+          # fallback: it is the identity earlier APKs were signed with, so in-place updates keep working.
+          if [[ -z "$SIGNING_KEY_BASE64" && -n "$LEGACY_KEY_BASE64" ]]; then
+            echo 'ANDROID_KEYSTORE_BASE64 is empty; using the historical DEBUG_KEYSTORE_BASE64 identity.'
+            SIGNING_KEY_BASE64="$LEGACY_KEY_BASE64"
+          fi
           if [[ -z "$SIGNING_KEY_BASE64" && -n "$SIGNING_RUN_ID" ]]; then
             MATERIAL="$RUNNER_TEMP/signing-material"
             test -s "$MATERIAL/ANDROID_KEYSTORE_BASE64.txt" || { echo 'Generator artifact is missing/expired. Rerun the one-time generator only if you have never generated a key; otherwise add its values as repository secrets.'; exit 1; }
