@@ -11,7 +11,7 @@ import { stationsFor } from '../data/activities';
 import { wireGameWork, type GameWorkApi } from './gamework';
 import { applyLook, clampDistance, smoothingFor, wrapYaw } from './camera';
 import { createDaylight, configureRenderer, createEnvironment, skyColorFor, FOG_NEAR, SUN_DIRECTION } from './daylight';
-import { loadQuality, profileFor, saveQuality, nextQuality } from './quality';
+import { loadQuality, profileFor, saveQuality, nextQuality, type QualityProfile } from './quality';
 import { movementVector, turnToward, wrapAngle, PLAYER_RADIUS } from './controls';
 import { buildPlayer, createMotion, stepMotion, posePlayer, alignToGround, PLAYER_SPEC } from './player';
 import { bumpTexture, surfaceMaterial, texture, TEXTURE_SIZE, disposeTextures } from './textures';
@@ -36,11 +36,18 @@ import { nodeWorldPosition } from '../data/nodelayout';
 let cleanup: (()=>void)|undefined;
 const savedKey=(id:string)=>`habitisland-player-${id}`;
 export function stopGame3d(){cleanup?.();cleanup=undefined;void orientationPlugin.setImmersive({enabled:false}).catch(()=>{});void orientationPlugin.setPortrait().catch(()=>{});try{(screen.orientation as unknown as {unlock?:()=>void}).unlock?.()}catch{}}
-export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>void, exit:()=>void, restart?:()=>void){
+export interface Game3dOptions {
+  /** Test seam: a renderer factory, so the whole scene can be built without a GPU. */
+  createRenderer?: (canvas: HTMLCanvasElement, profile: QualityProfile) => THREE.WebGLRenderer;
+}
+/** What the host gets back: the scene graph, the renderer and a stop handle (used by tests). */
+export interface Game3dHandle { scene: THREE.Scene; renderer: THREE.WebGLRenderer; player: THREE.Group; stop: () => void; }
+
+export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>void, exit:()=>void, restart?:()=>void, options:Game3dOptions = {}):Game3dHandle|undefined{
  stopGame3d(); const root=document.querySelector<HTMLElement>('.game3d');const canvas=root?.querySelector<HTMLCanvasElement>('canvas');if(!root||!canvas)return;let selectedPet=root.dataset.petId||undefined;
  let quality=loadQuality();let profile=profileFor(quality);
  let renderer:THREE.WebGLRenderer;
- const createRenderer=()=>{const created=new THREE.WebGLRenderer({canvas,antialias:profile.antialias,alpha:false,powerPreference:'high-performance'});configureRenderer(created,profile);return created};
+ const createRenderer=()=>{const created=options.createRenderer?options.createRenderer(canvas,profile):new THREE.WebGLRenderer({canvas,antialias:profile.antialias,alpha:false,powerPreference:'high-performance'});configureRenderer(created,profile);return created};
  try{renderer=createRenderer();}catch{root.innerHTML='<p class="game-error">3D graphics are unavailable on this device.</p>';return;}
  void orientationPlugin.setLandscape().catch(()=>{});void orientationPlugin.setImmersive({enabled:true}).catch(()=>{});try{(screen.orientation as unknown as {lock?:(value:string)=>Promise<void>}).lock?.('landscape').catch(()=>{})}catch{}
  const scene=new THREE.Scene();
@@ -289,6 +296,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    geometry2.setIndex(indices);
    geometry2.computeVertexNormals();
    const ribbon=new THREE.Mesh(geometry2,pathMaterial);
+   ribbon.userData.path=true;
    ribbon.receiveShadow=true;
    island.add(ribbon);
  }
@@ -466,7 +474,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  const contact=new THREE.Mesh(new THREE.CircleGeometry(PLAYER_SPEC.radius*1.15,20),new THREE.MeshBasicMaterial({color:0x11240d,transparent:true,opacity:.34,depthWrite:false}));contact.rotation.x=-Math.PI/2;scene.add(contact);const placementGhost=new THREE.Mesh(new THREE.CylinderGeometry(.38,.38,.05,20),new THREE.MeshBasicMaterial({color:0x35e58a,transparent:true,opacity:.66,depthWrite:false}));placementGhost.visible=false;scene.add(placementGhost);let placementIsValid=false,previewTile={x:0,y:0};const petSpot={x:0,y:0,valid:false};
 
  // Batch 17 §4: the equipped tool is attached to the right hand and swapped when the bag changes.
- const heldTool=new THREE.Group();rig.handR.add(heldTool);
+ const heldTool=new THREE.Group();heldTool.name='held-tool';rig.handR.add(heldTool);
  let heldSignature='';
  const refreshHeldTool=()=>{const equipped=equippedTools(gameState);const slotOrder=['axe','pickaxe','rod','hoe','hammer','can','sickle','shovel','drill','basket','tongs','extractor','transform','craft','toolkit'];
    const primary=slotOrder.map(slot=>equipped.find(tool=>tool.slot===slot)).find(Boolean);
@@ -479,8 +487,8 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    model.rotation.set(-0.25,0,0.1);
    heldTool.add(model);
  };
- refreshHeldTool();
- let gameState=state;const mutate=(fn:(s:AppState)=>AppState)=>{gameState=fn(gameState);update(fn);refreshHeldTool()};let x=0,z=0,yaw=0,camYaw=0,camPitch=.19,camPitchTarget=.19,camDist=6.6,stickX=0,stickY=0,active=false,frame=0,last=0,selected:string|undefined,interaction:string|undefined;try{const v=JSON.parse(localStorage.getItem(savedKey(state.islands.activeId))||'{}');x=Number.isFinite(v.x)?v.x:0;z=Number.isFinite(v.z)?v.z:0;yaw=Number.isFinite(v.yaw)?v.yaw:0;camYaw=Number.isFinite(v.camYaw)?v.camYaw:0;camPitch=Number.isFinite(v.camPitch)?v.camPitch:.19;camPitchTarget=camPitch}catch{}
+ let gameState=state;const mutate=(fn:(s:AppState)=>AppState)=>{gameState=fn(gameState);update(fn);refreshHeldTool()};
+ refreshHeldTool();let x=0,z=0,yaw=0,camYaw=0,camPitch=.19,camPitchTarget=.19,camDist=6.6,stickX=0,stickY=0,active=false,frame=0,last=0,selected:string|undefined,interaction:string|undefined;try{const v=JSON.parse(localStorage.getItem(savedKey(state.islands.activeId))||'{}');x=Number.isFinite(v.x)?v.x:0;z=Number.isFinite(v.z)?v.z:0;yaw=Number.isFinite(v.yaw)?v.yaw:0;camYaw=Number.isFinite(v.camYaw)?v.camYaw:0;camPitch=Number.isFinite(v.camPitch)?v.camPitch:.19;camPitchTarget=camPitch}catch{}
 
  // Batch 12 section 3: crossing a bridge hands the island over; a locked island shows its purchase
  // dialog at the barrier, and unlocking removes the barrier immediately.
@@ -571,4 +579,5 @@ if(now-promptStamp>180){promptStamp=now;workApiRef.player(x,z)}
   else if(fastFrames>240&&pixelScale<1){pixelScale=Math.min(1,pixelScale+.05);fastFrames=0;renderer.setPixelRatio(Math.min(devicePixelRatio||1,profile.pixelRatioCap)*pixelScale)}if(Math.floor(now/500)!==Math.floor((now-dt*1000)/500)){try{localStorage.setItem(savedKey(state.islands.activeId),JSON.stringify({x,z,yaw,camYaw,camPitch}))}catch{}}};frame=requestAnimationFrame(loop);
  const visibility=()=>{if(document.hidden)cancelAnimationFrame(frame);else frame=requestAnimationFrame(loop)};document.addEventListener('visibilitychange',visibility);const exitTap=hud.querySelector('[data-game-action="exit"]');void exitTap;
  cleanup=()=>{clearTimeout(tutorialTimer);workApiRef.destroy();unbindJump();for(const npc of npcs)npc.dispose();disposeProp(heldTool);sky.dispose();ocean.dispose();cancelAnimationFrame(frame);ro.disconnect();document.removeEventListener('visibilitychange',visibility);rig.dispose();environment?.dispose();environment=undefined;daylight.dispose();renderer.dispose();scene.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.Points){o.geometry.dispose();const m=o.material;if(Array.isArray(m))m.forEach(x=>x.dispose());else m.dispose()}});disposeTextures();try{localStorage.setItem(savedKey(state.islands.activeId),JSON.stringify({x,z,yaw,camYaw,camPitch}))}catch{};hud.removeEventListener('click',action);inv.replaceChildren();};
+ return { scene, renderer, player, stop: stopGame3d };
 }

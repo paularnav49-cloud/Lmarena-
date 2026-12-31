@@ -411,8 +411,9 @@ test('the full flow works: buy tool, equip, work the tree, collect wood, sell to
   assert.equal(sale.ok, true);
   assert.equal(work(sale.state).resources.wood, work(state).resources.wood - 2);
   assert.ok(sale.state.rewards.coins > state.rewards.coins);
-  // The node cools down, so it cannot be farmed twice in a row.
-  assert.equal(nodeState(sale.state, node).ready, false);
+  // The node cools down, so it cannot be farmed twice in a row. The check is dated from the claim
+  // itself, so the assertion does not depend on the wall clock.
+  assert.equal(nodeState(sale.state, node, new Date(NOW.getTime() + 6000)).ready, false);
 });
 
 test('work refuses a tool that is owned but not equipped, and says why', () => {

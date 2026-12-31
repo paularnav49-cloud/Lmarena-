@@ -6,8 +6,9 @@ tolerant sanitising for older saves) · **Branch:** `arena/c9f51e56-lmarena` · 
 second game screen, no changed package name, no new build config, no removed project file.
 
 Automated verification in this workspace:
-`npx tsc --noEmit` **clean** · `npm test` **310 pass / 0 fail** (278 inherited + 32 new) · `npm run build`
-**OK**, 68 offline assets. GPU-only behaviour (frame time on a real Android device, texture sharpness,
+`npx tsc --noEmit` **clean** · `npm test` **312 pass / 0 fail** (278 inherited + 34 new) · `npm run build`
+**OK**, 68 offline assets. The new `tests/scene-smoke.test.ts` builds the **whole 3D scene** in jsdom with an
+injected renderer, so a startup crash now fails the suite instead of reaching a phone (§6). GPU-only behaviour (frame time on a real Android device, texture sharpness,
 shadow softness, touch feel, APK install) is listed in §7 and was **not** claimed as verified.
 
 ---
@@ -27,7 +28,7 @@ shadow softness, touch feel, APK install) is listed in §7 and was **not** claim
 | §7 item flow | `buyFromShop` (catalogue + island stock check), `purchaseTool` (XP, guarded by `tools.purchases`), `buySeeds` (coins), `beginActivity`/`claimActivity` (equipped-tool gate, energy, cooldown, single claim), `sellToGuide` (amount validation, `SALE_CAP 25`, coins paid, `min(40, coins/6)` XP, ledger id `sale:<id>`). Failed transactions return the *same* state object, so nothing can be half-applied. | `trade.ts` (new), `work.ts`, `purchases.ts`, `tools.ts` |
 | §8 preserved | Habits/scheduling, XP/levels/coins, unlocking, daily bonus, movement/camera/jump, humanoid player, fixed golden-hour lighting, ocean, clouds, save format, offline behaviour: all inherited tests still pass unmodified in intent. No flat screen filter, no weather, no day/night, no second viewer. | — |
 | §9 quality | Reusable builders (`buildShop`, `buildWorkArea`, `buildNpc`, `buildToolModel`, `nodeLayout`) drive all six islands — the six shops are data, not six code paths. Node placement is one cached golden-angle layout (O(n²) once per island, not per frame). Shop meshes share per-island materials; prop materials are shared across models. Prompts update at 5 Hz instead of every frame. No backend, no paid API, no account, package name and Gradle/Capacitor config untouched. | `nodelayout.ts` (new), `buildings.ts`, `game3d.ts` |
-| §10 tests | `tests/batch17.test.ts` — 32 tests, listed in §5. Four inherited tests were updated to new, intended contracts (equipped-tool gating, bag label, drawer tab names, flood-fill window). | `tests/batch17.test.ts` |
+| §10 tests | `tests/batch17.test.ts` — 32 logic tests; `tests/scene-smoke.test.ts` — 2 scene tests that build the real scene in jsdom (shop, guide, work area, paths, NPC heights, held tool, rendered frames, stop, renderer-failure message). Four inherited tests were updated to new, intended contracts (equipped-tool gating, bag label, drawer tab names, flood-fill window). | `tests/batch17.test.ts`, `tests/scene-smoke.test.ts`, `jsdom` dev dependency |
 
 ---
 
@@ -98,7 +99,7 @@ package name, existing assets and docs from previous batches.
 
 ## 5. Automated tests executed
 
-`npx tsc --noEmit` → clean. `npm test` → **310 pass, 0 fail**.
+`npx tsc --noEmit` → clean. `npm test` → **312 pass, 0 fail**.
 
 New (`tests/batch17.test.ts`, 32):
 
@@ -134,6 +135,11 @@ New (`tests/batch17.test.ts`, 32):
 30. shop signs and greetings are real text
 31. a v6 save upgrades to v7, keeps resources/island/inventory and gains the free tools
 32. renderer wiring: shop, keeper, guide, work area, hand tool, pet stepping, node layout
+33. **scene smoke**: the real scene builds in jsdom — >300 meshes, `shop:/guide:/workarea:starter` present,
+    ≥6 path ribbons, keeper and guide >1.6 m, the hoe is in the hand, frames are rendered, `stop()` stops
+    the loop
+34. **renderer failure**: a throw during renderer creation shows `3D graphics are unavailable` instead of
+    a blank screen
 
 Updated inherited tests (intended contract changes, not weakened assertions):
 
@@ -160,13 +166,23 @@ Updated inherited tests (intended contract changes, not weakened assertions):
   the work area and each other.
 - **Shop stations drew a floating sign inside the new building.** The station loop now skips `shop`
   stations on the active island (the building is the shop), while other islands keep their station prop.
+- **The game opened to an empty navy screen (reported from a device).** `refreshHeldTool()` was called one
+  line *above* `let gameState = state`, so it read `gameState` in its temporal dead zone, threw a
+  `ReferenceError` during scene setup and aborted `startGame3d` before the first frame - the HUD mounted,
+  the canvas stayed empty, and no error surfaced because the renderer had already been created
+  successfully. The call now runs after the state exists, and `tests/scene-smoke.test.ts` reproduces the
+  old ordering as a failing test: with the early call restored, both scene tests fail with the same
+  `ReferenceError`. The native letterbox band beside a display cutout is also painted in the game's navy
+  now (`html:has(body.island-viewer-open)` + `body.island-viewer-open`) so no cream strip can show through.
 
 ---
 
 ## 7. Limitations and what was **not** verified
 
 - **No GPU in this sandbox.** Frame time, shadow quality, texture crispness, tone mapping and touch feel
-  were not measured. The build compiles and all logic is unit-tested; the visual result is device-only.
+  were not measured. Scene *construction* is now executed headlessly (jsdom + injected renderer), which
+  proves the scene builds and frames are issued, but nothing here rasterises a pixel: the visual result is
+  still device-only.
 - **Inventory icons are still emoji glyphs**, not rendered thumbnails of the 3D props. The 3D models are
   procedural and match the tool/item they represent, but the bag does not render them to a canvas.
   Making the icons literal renders of the meshes is the natural next step if that matters.
