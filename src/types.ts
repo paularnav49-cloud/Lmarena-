@@ -88,7 +88,11 @@ export interface CoinTransaction {
 
 export interface RewardState {
   config: EconomyConfig;
+  /** Spendable XP. Kept under the historical name so every existing caller keeps working. */
   xp: number;
+  /** Batch 15: spendable XP (mirror of `xp`) and the monotonic lifetime total the level is derived from. */
+  xpAvailable: number;
+  xpLifetime: number;
   coins: number;
   nonLedgerSpend?: number;
   testingCoinAdjustment?: number;
@@ -138,7 +142,11 @@ export interface PetPlacement { petId: string; x: number; y: number; }
 
 // Batch 12 island work: persistent resources, timestamp-driven farming, gathering cooldowns,
 // expeditions and habit-granted energy. Growth and cooldowns are always derived from timestamps.
-export type ResourceId = 'wood' | 'stone' | 'crystal' | 'wheat' | 'carrot' | 'pumpkin' | 'fish';
+export type ResourceId = 'wood' | 'stone' | 'crystal' | 'wheat' | 'carrot' | 'pumpkin' | 'fish'
+  // Batch 15 professions add materials; ids are additive so no save ever loses the old ones.
+  | 'plank' | 'branch' | 'berry' | 'ore' | 'sandstone' | 'ice' | 'ingot' | 'shard';
+/** Seeds and other consumables bought with coins. Keys are stable ids, never item ids. */
+export type ConsumableId = 'seed-wheat' | 'seed-carrot' | 'seed-pumpkin' | 'basket-charge' | 'energy-tonic';
 export type CropId = 'wheat' | 'carrot' | 'pumpkin';
 export type FarmState = 'empty' | 'planted' | 'growing' | 'ready';
 export interface FarmPlot {
@@ -162,20 +170,56 @@ export interface Expedition {
   progress: Record<string, number>;
   claimedAt?: string;
 }
+// Batch 15 work machine: derived states plus the small amount of state a claim needs to survive a
+// restart. A claim is keyed so the same target can never pay twice for the same bucket.
+export type ActivityState = 'LOCKED' | 'AVAILABLE' | 'NAVIGATING' | 'IN_PROGRESS' | 'READY_TO_CLAIM' | 'COMPLETED' | 'COOLDOWN';
+export type SkillSlot = 'hoe' | 'can' | 'sickle' | 'hammer' | 'axe' | 'basket' | 'pickaxe' | 'shovel' | 'rod' | 'drill' | 'craft' | 'tongs' | 'extractor' | 'transform' | 'toolkit';
+export type ToolId =
+  | 'hoe.basic' | 'can.basic' | 'sickle.basic' | 'hammer.basic' | 'hoe.advanced'
+  | 'axe.basic' | 'basket.basic' | 'axe.iron' | 'axe.advanced'
+  | 'pickaxe.basic' | 'shovel.basic' | 'pickaxe.iron' | 'pickaxe.advanced'
+  | 'rod.basic' | 'drill.basic' | 'shovel.excavation' | 'rod.advanced'
+  | 'craft.hammer' | 'tongs.basic' | 'hammer.advanced' | 'toolkit.smith'
+  | 'extractor.basic' | 'tool.transform' | 'extractor.advanced' | 'toolkit.crystal';
+export interface ToolRecord { id: ToolId; islandId: string; tier: 0 | 1 | 2; purchasedAt: string; upgradedFrom?: ToolId; }
+export interface ToolPurchase { id: string; toolId: ToolId; xp: number; at: string; requestId?: string; }
+export interface ToolState { owned: Partial<Record<ToolId, ToolRecord>>; equipped: Partial<Record<SkillSlot, ToolId>>; purchases: ToolPurchase[]; }
+export interface WorkProgress { activityId: string; targetKey: string; startedAt: string; endsAt: string; url?: string; }
+export interface WorkClaim {
+  key: string; activityId: string; targetKey: string; at: string; bucket: string;
+  xp: number; coins: number; gains: Partial<Record<ResourceId, number>>;
+}
+export interface WorkState {
+  selectedActivity?: string;
+  inProgress?: WorkProgress;
+  claims: WorkClaim[];
+  /** `${activityId}:${targetKey}` -> ISO time the target is ready again */
+  cooldowns: Record<string, string>;
+  /** `${activityId}` -> uses today; reset when dailyDate changes */
+  daily: Record<string, number>;
+  dailyDate: string;
+  /** unlocked fast-travel pairs, e.g. `starter>forest` */
+  portals: string[];
+}
+
 export interface WorldWork {
   resources: Record<ResourceId, number>;
+  consumables: Record<ConsumableId, number>;
+  work: WorkState;
   farm: FarmPlot[];
   // node key `${islandId}:${nodeId}` -> ISO reset time
   nodes: Record<string, string>;
   expeditions: Expedition[];
   energy: number;
+  /** ISO stamp of the last passive energy tick (§8.4). */
+  energyAt?: string;
   // habitId -> date of the last growth/energy boost, so undo/redo never repeats it
   habitBoosts: Record<string, string>;
   habitEnergy: Record<string, string>;
   counts: { planted: number; harvested: number; gathered: number; crafted: number; traded: number; transformed: number };
 }
 export interface AppState {
-  version: 6;
+  version: 7;
   profile: { name: string; onboarded: boolean; startedAt: string; startedDate: string };
   island: { name: string; layout: IslandPlacement[] };
   islands: IslandProgress;
@@ -183,6 +227,7 @@ export interface AppState {
   habits: Habit[];
   completions: Completion[];
   rewards: RewardState;
+  tools: ToolState;
   inventory: InventoryItem[];
   purchases: PurchaseTransaction[];
   pets: { owned: string[]; placements: Record<string, PetPlacement[]> };

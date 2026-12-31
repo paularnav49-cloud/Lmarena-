@@ -3,21 +3,30 @@ import { localDate } from './dates';
 import { makeId } from './ids';
 import { catalogueItem } from './catalogue';
 import { ISLANDS, islandDefinition, selectIsland } from './islands';
-import { islandLayout, liftPlacement, movePlacementTo, ownedItem, placeFromInventory } from './inventory';
-import { reservedTile, tiles, validTile } from './island';
+import { islandLayout, ownedItem } from './inventory';
+import { reservedTile, tiles } from './island';
 
 // Batch 12 island work: farming (Starter), gathering (Forest), market (Desert), fishing and
 // excavation plus expeditions (Snow), crafting and upgrades (Volcanic), crystals and transformation
 // (Crystal). Every timer is derived from timestamps, every balance change is a single state write.
 
 export const RESOURCES: { id: ResourceId; name: string; short: string; emoji: string; sellable: boolean }[] = [
-  { id: 'wood', name: 'Timber', short: 'Timber', emoji: '🪵', sellable: false },
-  { id: 'stone', name: 'Stone', short: 'Stone', emoji: '🪨', sellable: false },
-  { id: 'crystal', name: 'Crystal', short: 'Crystal', emoji: '💎', sellable: false },
+  { id: 'wood', name: 'Timber', short: 'Timber', emoji: '🪵', sellable: true },
+  { id: 'stone', name: 'Stone', short: 'Stone', emoji: '🪨', sellable: true },
+  { id: 'crystal', name: 'Crystal', short: 'Crystal', emoji: '💎', sellable: true },
   { id: 'wheat', name: 'Wheat', short: 'Wheat', emoji: '🌾', sellable: true },
   { id: 'carrot', name: 'Carrot', short: 'Carrot', emoji: '🥕', sellable: true },
   { id: 'pumpkin', name: 'Pumpkin', short: 'Pumpkin', emoji: '🎃', sellable: true },
-  { id: 'fish', name: 'Fish', short: 'Fish', emoji: '🐟', sellable: true }
+  { id: 'fish', name: 'Fish', short: 'Fish', emoji: '🐟', sellable: true },
+  // Batch 15 profession materials
+  { id: 'plank', name: 'Plank', short: 'Plank', emoji: '🪚', sellable: true },
+  { id: 'branch', name: 'Branch', short: 'Branch', emoji: '🌿', sellable: true },
+  { id: 'berry', name: 'Berry', short: 'Berry', emoji: '🍒', sellable: true },
+  { id: 'ore', name: 'Ore', short: 'Ore', emoji: '⚙️', sellable: true },
+  { id: 'sandstone', name: 'Sandstone', short: 'Sandstone', emoji: '🧱', sellable: true },
+  { id: 'ice', name: 'Ice', short: 'Ice', emoji: '🧊', sellable: true },
+  { id: 'ingot', name: 'Ingot', short: 'Ingot', emoji: '🥇', sellable: true },
+  { id: 'shard', name: 'Shard', short: 'Shard', emoji: '🔹', sellable: true }
 ];
 
 export const resourceName = (id: ResourceId): string => RESOURCES.find(item => item.id === id)?.name ?? id;
@@ -38,11 +47,17 @@ function freeTiles(islandId: string, taken: Set<string>): { x: number; y: number
 
 export function emptyWork(): WorldWork {
   return {
-    resources: { wood: 0, stone: 0, crystal: 0, wheat: 0, carrot: 0, pumpkin: 0, fish: 0 },
+    resources: {
+      wood: 0, stone: 0, crystal: 0, wheat: 0, carrot: 0, pumpkin: 0, fish: 0,
+      plank: 0, branch: 0, berry: 0, ore: 0, sandstone: 0, ice: 0, ingot: 0, shard: 0
+    },
+    // A new player can sow one full cycle without buying seeds (§8.4 starting energy is 3 as well).
+    consumables: { 'seed-wheat': 6, 'seed-carrot': 3, 'seed-pumpkin': 2, 'basket-charge': 0, 'energy-tonic': 0 },
+    work: { claims: [], cooldowns: {}, daily: {}, dailyDate: localDate(), portals: [] },
     farm: [],
     nodes: {},
     expeditions: [],
-    energy: 1,
+    energy: 3,
     habitBoosts: {},
     habitEnergy: {},
     counts: { planted: 0, harvested: 0, gathered: 0, crafted: 0, traded: 0, transformed: 0 }
@@ -73,11 +88,18 @@ export function defaultFarm(): FarmPlot[] {
   return PLOT_TILES.map((tile, index) => ({ id: `plot-${index + 1}`, islandId: 'starter', x: tile.x, y: tile.y, crop: '' }));
 }
 
-export function farmPlots(state: AppState, islandId = 'starter'): FarmPlot[] {
+export const FARM_ISLAND_ID = 'starter';
+/** Only the starter island has a farm (§6). Every other island must report zero plots. */
+export const hasFarm = (islandId: string): boolean => islandId === FARM_ISLAND_ID;
+
+export function farmPlots(state: AppState, islandId = FARM_ISLAND_ID): FarmPlot[] {
   const stored = work(state).farm.filter(plot => plot.islandId === islandId);
   const known = new Set(stored.map(plot => plot.id));
-  const plots = [...stored, ...defaultFarm().filter(plot => !known.has(plot.id))].sort((a, b) => a.id.localeCompare(b.id));
-  if (islandId !== 'starter') return plots;
+  // Batch 15 fix: the default farm belongs to the starter island only. Returning it for every island
+  // was the root cause of the "farming objects on other islands" report.
+  const defaults = hasFarm(islandId) ? defaultFarm().filter(plot => !known.has(plot.id)) : [];
+  const plots = [...stored, ...defaults].sort((a, b) => a.id.localeCompare(b.id));
+  if (!hasFarm(islandId)) return plots;
   const taken = occupiedTiles(state, islandId);
   const used = new Set<string>();
   const spare = freeTiles(islandId, new Set([...taken, ...PLOT_TILES.map(tile => `${tile.x},${tile.y}`)]));
@@ -142,6 +164,23 @@ function withResources(state: AppState, delta: Partial<Record<ResourceId, number
   return withWork(state, { resources: next });
 }
 
+/** Batch 15: public helpers so the work machine can apply rewards without duplicating state rules. */
+export function grantResources(state: AppState, delta: Partial<Record<ResourceId, number>>): AppState {
+  return withResources(state, delta);
+}
+
+export function setNodeReset(state: AppState, key: string, iso: string): AppState {
+  return withWork(state, { nodes: { ...work(state).nodes, [key]: iso } });
+}
+
+export function bumpCount(state: AppState, key: keyof WorldWork['counts']): AppState {
+  return withWork(state, { counts: { ...work(state).counts, [key]: work(state).counts[key] + 1 } });
+}
+
+export function advanceExpedition(state: AppState, kind: 'fish' | 'dig' | 'gather' | 'market' | 'craft'): AppState {
+  return withWork(state, { expeditions: progress(state, kind) });
+}
+
 function withPlot(state: AppState, plot: FarmPlot): AppState {
   const farm = work(state).farm.some(entry => entry.id === plot.id)
     ? work(state).farm.map(entry => entry.id === plot.id ? plot : entry)
@@ -187,7 +226,7 @@ export function applyHabitBoost(state: AppState, habitId: string, now = new Date
 
 /* ------------------------------------------------------------------ gathering (sections 11, 13, 15) */
 
-export type NodeKind = 'tree' | 'deposit' | 'hole' | 'dig' | 'crystal';
+export type NodeKind = 'tree' | 'deposit' | 'hole' | 'dig' | 'crystal' | 'branch' | 'bush' | 'vein' | 'sandstone';
 
 export interface NodeDefinition {
   id: string;
@@ -207,6 +246,11 @@ const crystalDeposit = (islandId: string, id: string, x: number, y: number): Nod
 const hole = (islandId: string, id: string, x: number, y: number): NodeDefinition => ({ id, islandId, kind: 'hole', name: 'Ice fishing hole', x, y, cooldownMinutes: 30, yields: { fish: 2 }, action: 'fish' });
 const digSite = (islandId: string, id: string, x: number, y: number): NodeDefinition => ({ id, islandId, kind: 'dig', name: 'Excavation site', x, y, cooldownMinutes: 480, yields: { stone: 2 }, action: 'dig' });
 
+const branchPile = (islandId: string, id: string, x: number, y: number): NodeDefinition => ({ id, islandId, kind: 'branch', name: 'Fallen branches', x, y, cooldownMinutes: 45, yields: { branch: 2 }, action: 'gather' });
+const berryBush = (islandId: string, id: string, x: number, y: number): NodeDefinition => ({ id, islandId, kind: 'bush', name: 'Berry bush', x, y, cooldownMinutes: 60, yields: { berry: 2 }, action: 'gather' });
+const vein = (islandId: string, id: string, x: number, y: number): NodeDefinition => ({ id, islandId, kind: 'vein', name: 'Mineral vein', x, y, cooldownMinutes: 240, yields: { ore: 2 }, action: 'gather' });
+const sandstone = (islandId: string, id: string, x: number, y: number): NodeDefinition => ({ id, islandId, kind: 'sandstone', name: 'Sandstone block', x, y, cooldownMinutes: 90, yields: { sandstone: 2 }, action: 'gather' });
+
 export const NODES: NodeDefinition[] = [
   tree('forest', 'tree-1', 0, 0), tree('forest', 'tree-2', 1, 0), tree('forest', 'tree-3', 2, 0), tree('forest', 'tree-4', 3, 0),
   tree('forest', 'tree-5', 4, 0), tree('forest', 'tree-6', 5, 0), tree('forest', 'tree-7', 6, 0), tree('forest', 'tree-8', 7, 0),
@@ -214,7 +258,16 @@ export const NODES: NodeDefinition[] = [
   hole('snow', 'hole-1', 1, 3), hole('snow', 'hole-2', 3, 3), hole('snow', 'hole-3', 5, 3),
   digSite('snow', 'dig-1', 1, 5), digSite('snow', 'dig-2', 3, 5), digSite('snow', 'dig-3', 5, 5), digSite('snow', 'dig-4', 6, 6),
   crystalDeposit('crystal', 'crystal-1', 1, 2), crystalDeposit('crystal', 'crystal-2', 3, 2), crystalDeposit('crystal', 'crystal-3', 5, 2),
-  crystalDeposit('crystal', 'crystal-4', 1, 5), crystalDeposit('crystal', 'crystal-5', 3, 5), crystalDeposit('crystal', 'crystal-6', 5, 5)
+  crystalDeposit('crystal', 'crystal-4', 1, 5), crystalDeposit('crystal', 'crystal-5', 3, 5), crystalDeposit('crystal', 'crystal-6', 5, 5),
+  // Batch 15 professions: tool-free entry points and the desert's own resources.
+  branchPile('forest', 'branch-1', 0, 5), branchPile('forest', 'branch-2', 2, 6), branchPile('forest', 'branch-3', 4, 5),
+  branchPile('forest', 'branch-4', 6, 6), branchPile('forest', 'branch-5', 7, 4), branchPile('forest', 'branch-6', 3, 7),
+  berryBush('forest', 'bush-1', 1, 7), berryBush('forest', 'bush-2', 4, 7), berryBush('forest', 'bush-3', 6, 3),
+  berryBush('forest', 'bush-4', 0, 3), berryBush('forest', 'bush-5', 7, 1),
+  deposit('desert', 'rock-d1', 0, 1), deposit('desert', 'rock-d2', 2, 2), deposit('desert', 'rock-d3', 4, 1), deposit('desert', 'rock-d4', 6, 2),
+  deposit('desert', 'rock-d5', 1, 4), deposit('desert', 'rock-d6', 5, 5), deposit('desert', 'rock-d7', 7, 6),
+  vein('desert', 'vein-1', 3, 6), vein('desert', 'vein-2', 6, 4), vein('desert', 'vein-3', 0, 6),
+  sandstone('desert', 'sand-1', 2, 7), sandstone('desert', 'sand-2', 4, 6), sandstone('desert', 'sand-3', 7, 3), sandstone('desert', 'sand-4', 1, 6)
 ];
 
 export const nodesFor = (islandId: string): NodeDefinition[] => NODES.filter(node => node.islandId === islandId);
@@ -277,6 +330,14 @@ export function collectNode(state: AppState, key: string, now = new Date()): Col
     message = 'Harvested 1 crystal.';
   } else if (node.kind === 'tree') {
     message = 'Collected 3 timber.';
+  } else if (node.kind === 'branch') {
+    message = 'Collected 2 branches.';
+  } else if (node.kind === 'bush') {
+    message = 'Gathered 2 berries.';
+  } else if (node.kind === 'vein') {
+    message = 'Mined 2 ore.';
+  } else if (node.kind === 'sandstone') {
+    message = 'Quarried 2 sandstone.';
   } else {
     message = 'Collected 2 stone.';
   }
@@ -528,109 +589,12 @@ export function unlockedIslands(state: AppState): { id: string; name: string; un
 
 export interface WorkResult { state: AppState; message: string; ok: boolean; }
 
-type Payload = Record<string, string | number | undefined>;
-
-const fail = (state: AppState, message: string): WorkResult => ({ state, message, ok: false });
-
-export function runWorkAction(state: AppState, action: string, payload: Payload = {}, now = new Date()): WorkResult {
-  const text = (key: string) => String(payload[key] ?? '');
-  const unchanged = (next: AppState, message: string): WorkResult => next === state ? fail(state, message) : { state: next, message, ok: true };
-  switch (action) {
-    case 'plant': {
-      const crop = cropById(text('crop'));
-      if (!crop) return fail(state, 'Choose wheat, carrot or pumpkin.');
-      return unchanged(plantCrop(state, text('plot'), crop.id, now), 'Crop planted. Water it to start growing.');
-    }
-    case 'water': {
-      const plot = farmPlots(state).find(entry => entry.id === text('plot'));
-      if (!plot?.crop) return fail(state, 'Plant a crop first.');
-      if (plot.wateredAt) return fail(state, 'This plot is already watered.');
-      return unchanged(waterPlot(state, text('plot'), now), 'Watered. Growth has started.');
-    }
-    case 'harvest': {
-      const plot = farmPlots(state).find(entry => entry.id === text('plot'));
-      if (!plot?.crop) return fail(state, 'Nothing is planted here.');
-      const crop = cropById(plot.crop)!;
-      if (cropState(plot, now).state !== 'ready') return fail(state, `${crop.name} is still growing (${formatDuration(cropState(plot, now).remainingMs)}).`);
-      return unchanged(harvestPlot(state, text('plot'), now), `Harvested ${crop.yield} ${crop.name.toLowerCase()}.`);
-    }
-    case 'collect': {
-      const result = collectNode(state, text('node'), now);
-      return result.state === state ? fail(state, result.message) : { state: result.state, message: result.message, ok: true };
-    }
-    case 'exchange': {
-      const exchange = EXCHANGES.find(entry => entry.id === text('id'));
-      if (!exchange) return fail(state, 'That exchange is not available.');
-      if (!canAfford(state, exchange.give)) return fail(state, `You need ${missingText(state, exchange.give)}.`);
-      return unchanged(exchangeResources(state, exchange.id), `Traded for ${Object.entries(exchange.get).map(([key, value]) => `${value} ${resourceName(key as ResourceId)}`).join(' and ')}.`);
-    }
-    case 'buy-decoration': {
-      const entry = MARKET_DECORATIONS.find(row => row.itemId === text('item'));
-      if (!entry) return fail(state, 'That object is not sold here.');
-      if (state.rewards.coins < entry.price) return fail(state, `You need ${entry.price - state.rewards.coins} more coins.`);
-      return unchanged(buyMarketDecoration(state, entry.itemId, now), `${catalogueItem(entry.itemId)!.name} added to your satchel.`);
-    }
-    case 'craft': {
-      const recipe = RECIPES.find(entry => entry.id === text('id'));
-      if (!recipe) return fail(state, 'That recipe is not available.');
-      if (!canAfford(state, recipe.cost)) return fail(state, `You need ${missingText(state, recipe.cost)}.`);
-      return unchanged(craftRecipe(state, recipe.id, now), `Crafted ${recipe.name}. It is in your satchel.`);
-    }
-    case 'upgrade-instance': {
-      const item = ownedItem(state, text('id'));
-      if (!item) return fail(state, 'That object is not in your satchel.');
-      const level = item.level ?? 1;
-      const cost = instanceUpgradeCost(level);
-      if (!cost) return fail(state, 'This object is already at its highest level.');
-      if (state.rewards.coins < cost.coins) return fail(state, `You need ${cost.coins - state.rewards.coins} more coins.`);
-      if (!canAfford(state, cost.resources)) return fail(state, `You need ${missingText(state, cost.resources)}.`);
-      return unchanged(upgradeInstance(state, item.id, now), `Upgraded to level ${level + 1}.`);
-    }
-    case 'transform': {
-      const item = ownedItem(state, text('id'));
-      if (!item) return fail(state, 'That object is not in your satchel.');
-      const target = transformTarget(item.itemId);
-      if (!target) return fail(state, 'This object cannot be transformed.');
-      if (!canAfford(state, TRANSFORM_COST)) return fail(state, `You need ${missingText(state, TRANSFORM_COST)}.`);
-      return unchanged(transformInstance(state, item.id, now), `Transformed into a ${catalogueItem(target)!.name}.`);
-    }
-    case 'start-expedition': {
-      const definition = EXPEDITIONS.find(entry => entry.kind === text('kind'));
-      if (!definition) return fail(state, 'That expedition is not posted.');
-      if (activeExpedition(state)) return fail(state, 'Finish or abandon your current expedition first.');
-      if (work(state).energy < definition.energy) return fail(state, `You need ${definition.energy - work(state).energy} more energy.`);
-      return unchanged(startExpedition(state, definition.kind, now), `${definition.name} started. ${definition.objectives.map(objective => objective.label).join(', ')}.`);
-    }
-    case 'claim-expedition': {
-      const active = activeExpedition(state);
-      if (!active) return fail(state, 'No expedition is active.');
-      if (!expeditionComplete(active)) return fail(state, 'Finish every objective first.');
-      const definition = EXPEDITIONS.find(entry => entry.kind === active.kind);
-      return unchanged(claimExpedition(state, now), `Expedition claimed: ${Object.entries(definition?.rewards ?? {}).map(([key, value]) => `${value} ${resourceName(key as ResourceId)}`).join(' and ')}.`);
-    }
-    case 'abandon-expedition': return unchanged(abandonExpedition(state), 'Expedition abandoned. Energy is not refunded.');
-    case 'travel': {
-      const id = text('island');
-      if (!state.islands.unlockedIds.includes(id)) return fail(state, 'That island is still locked.');
-      if (state.islands.activeId === id) return fail(state, 'You are already on this island.');
-      return { state: travelTo(state, id), message: `Travelled to ${islandDefinition(id)?.name ?? id}.`, ok: true };
-    }
-    case 'place-item': {
-      const x = Number(payload.x); const y = Number(payload.y); const id = text('id');
-      if (!validTile(x, y)) return fail(state, 'Choose a tile on the island.');
-      const next = placeFromInventory(state, id, x, y, now);
-      return next === state ? fail(state, 'That tile or object is not available for placement.') : { state: next, message: 'Object placed.', ok: true };
-    }
-    case 'lift-item': return unchanged(liftPlacement(state, text('id')), 'Object returned to your satchel.');
-    case 'move-item': {
-      const x = Number(payload.x); const y = Number(payload.y);
-      if (!validTile(x, y)) return fail(state, 'Choose a tile on the island.');
-      return unchanged(movePlacementTo(state, text('id'), x, y, now), 'Object moved.');
-    }
-    case 'visit-snow': return unchanged(grantSnowVisitEnergy(state, now), 'A quiet day on the ice earns 1 expedition energy.');
-    default: return fail(state, 'Unknown action.');
-  }
-}
+/**
+ * Batch 15: work is a state machine. This synchronous entry point is a compatibility wrapper for
+ * callers written against Batch 12 — it delegates to beginActivity/claimActivity and fast-forwards
+ * the interaction clock. The in-world drawer never uses it: it begins, waits and claims in real time.
+ */
+export { runWorkAction } from './work';
 
 /** Habit hook: growth boost and expedition energy, each limited to once per habit per day. */
 export function applyHabitEffects(state: AppState, habitId: string, now = new Date()): AppState {

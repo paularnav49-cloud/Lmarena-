@@ -21,7 +21,7 @@ function stateWith(...habits: Habit[]) { const state = defaultState(); state.hab
 function check(state: ReturnType<typeof defaultState>, id: string, day = date) { return completeHabit(state, id, day, now); }
 
 test('new state is local, versioned and empty', () => {
-  const state = defaultState(); assert.equal(state.version, 6); assert.equal(state.profile.onboarded, false); assert.equal(state.island.name, 'Evergreen Isle'); assert.deepEqual(state.habits, []); assert.deepEqual(state.completions, []); assert.ok(validDate(state.profile.startedDate));
+  const state = defaultState(); assert.equal(state.version, 7); assert.equal(state.profile.onboarded, false); assert.equal(state.island.name, 'Evergreen Isle'); assert.deepEqual(state.habits, []); assert.deepEqual(state.completions, []); assert.ok(validDate(state.profile.startedDate));
 });
 
 test('habit creation trims names, supports fields and uses unique IDs', () => {
@@ -84,11 +84,11 @@ test('storage persists habits and history separately and survives restart', () =
 
 test('Batch 1 data migrates, preserves dates/settings and backs up raw data', () => {
   const storage = new MemoryStorage(); const legacy = { version: 1, profile: { name: 'Ari', onboarded: true, startedAt: '2026-01-01T10:00:00Z' }, island: { name: 'Ari Isle' }, preferences: { motion: 'reduced' }, habits: [{ id: 'old', title: 'Read', icon: 'book', createdAt: '2026-01-01T10:00:00Z', completedDates: ['2026-12-14', '2026-12-15', '2026-12-15', 'invalid'] }] }; storage.setItem(STORAGE_KEY, JSON.stringify(legacy));
-  const loaded = loadState(storage); assert.equal(loaded.migrated, true); assert.equal(loaded.state.version, 6); assert.equal(loaded.state.profile.name, 'Ari'); assert.equal(loaded.state.profile.onboarded, true); assert.equal(loaded.state.preferences.motion, 'reduced'); assert.equal(loaded.state.island.name, 'Ari Isle'); assert.equal(loaded.state.habits[0].id, 'old'); assert.equal(loaded.state.habits[0].status, 'active'); assert.deepEqual(loaded.state.habits[0].schedule, { type: 'daily' }); assert.deepEqual(completionDates(loaded.state, 'old'), ['2026-12-14', '2026-12-15']); assert.equal(storage.getItem(`${STORAGE_KEY}:v1-backup`), JSON.stringify(legacy)); assert.equal(JSON.parse(storage.getItem(HISTORY_KEY)!).completions.length, 2); assert.equal(loadState(storage).migrated, false);
+  const loaded = loadState(storage); assert.equal(loaded.migrated, true); assert.equal(loaded.state.version, 7); assert.equal(loaded.state.profile.name, 'Ari'); assert.equal(loaded.state.profile.onboarded, true); assert.equal(loaded.state.preferences.motion, 'reduced'); assert.equal(loaded.state.island.name, 'Ari Isle'); assert.equal(loaded.state.habits[0].id, 'old'); assert.equal(loaded.state.habits[0].status, 'active'); assert.deepEqual(loaded.state.habits[0].schedule, { type: 'daily' }); assert.deepEqual(completionDates(loaded.state, 'old'), ['2026-12-14', '2026-12-15']); assert.equal(storage.getItem(`${STORAGE_KEY}:v1-backup`), JSON.stringify(legacy)); assert.equal(JSON.parse(storage.getItem(HISTORY_KEY)!).completions.length, 2); assert.equal(loadState(storage).migrated, false);
 });
 
 test('invalid and future-version data does not crash and recovery is preserved', () => {
-  const storage = new MemoryStorage(); storage.setItem(STORAGE_KEY, '{broken'); const result = loadState(storage); assert.equal(result.recovered, true); assert.equal(result.state.version, 6); assert.equal(storage.getItem(`${STORAGE_KEY}:recovery`), '{broken'); assert.equal(sanitizeState({ version: 99 }), null);
+  const storage = new MemoryStorage(); storage.setItem(STORAGE_KEY, '{broken'); const result = loadState(storage); assert.equal(result.recovered, true); assert.equal(result.state.version, 7); assert.equal(storage.getItem(`${STORAGE_KEY}:recovery`), '{broken'); assert.equal(sanitizeState({ version: 99 }), null);
 });
 
 test('sanitization removes invalid dates and duplicate IDs and records', () => {

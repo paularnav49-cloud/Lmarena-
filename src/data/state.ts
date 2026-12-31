@@ -1,4 +1,4 @@
-import type { AppState, Completion, Habit, HabitCategory, HabitDifficulty, HabitIcon, HabitSchedule, InventoryItem, IslandPlacement, PurchaseTransaction, Weekday } from '../types';
+import type { AppState, Completion, Habit, HabitCategory, HabitDifficulty, HabitIcon, HabitSchedule, InventoryItem, IslandPlacement, PurchaseTransaction, SkillSlot, ToolId, ToolRecord, Weekday } from '../types';
 import { addDays, localDate, parseDate, validDate } from './dates';
 import { categories, difficulties, isBuiltinIcon, normalizeSchedule, normalizeTitle, validEmoji } from './habits';
 import { completionId, makeId } from './ids';
@@ -7,24 +7,27 @@ import { defaultRewards, rewardXPForCompletion, sanitizeRewards } from './reward
 import { shopItem } from './shop';
 import { defaultIslandProgress, ISLANDS, islandDefinition } from './islands';
 import { ACHIEVEMENTS, PETS, missionSet } from './living';
-import { defaultFarm, emptyWork, ENERGY_CAP, EXPEDITIONS, NODES, nodeKey, PLOT_TILES } from './world';
+import { defaultFarm, emptyWork, ENERGY_CAP, EXPEDITIONS, NODES, nodeKey, PLOT_TILES, FARM_ISLAND_ID } from './world';
 import { repairItemState } from './inventory';
+import { TOOLS, toolById } from './tools';
+import { repairEconomy } from './economy';
 import { catalogueItem, isCatalogueItem } from './catalogue';
 
 export const STORAGE_KEY = 'habitisland:data:v1';
 export const HISTORY_KEY = 'habitisland:history:v1';
-export const SCHEMA_VERSION = 6 as const;
+export const SCHEMA_VERSION = 7 as const;
 export { habitIcons } from './habits';
 export { makeId } from './ids';
 
 export function defaultState(): AppState {
+  const startedAt = new Date().toISOString();
   return {
     version: SCHEMA_VERSION,
-    profile: { name: '', onboarded: false, startedAt: new Date().toISOString(), startedDate: localDate() },
+    profile: { name: '', onboarded: false, startedAt, startedDate: localDate() },
     island: { name: 'Evergreen Isle', layout: [] },
     islands: defaultIslandProgress(),
     preferences: { motion: 'gentle', theme: 'system', remindersEnabled: false, reminderTime: '20:00', reminderTimes: {} },
-    habits: [], completions: [], rewards: defaultRewards(), inventory: [], purchases: [], pets: { owned: [], placements: {} }, world: { upgrades: { starter: 1 }, weather: 'sunshine', dayNightAuto: false, phase: 'day', work: { ...emptyWork(), farm: defaultFarm() } }, achievements: { claimed: [] }, missions: { date: localDate(), claimed: [] }
+    habits: [], completions: [], rewards: defaultRewards(), tools: { owned: { 'hoe.basic': { id: 'hoe.basic', islandId: 'starter', tier: 0, purchasedAt: startedAt } }, equipped: { hoe: 'hoe.basic' }, purchases: [] }, inventory: [], purchases: [], pets: { owned: [], placements: {} }, world: { upgrades: { starter: 1 }, weather: 'sunshine', dayNightAuto: false, phase: 'day', work: { ...emptyWork(), farm: defaultFarm() } }, achievements: { claimed: [] }, missions: { date: localDate(), claimed: [] }
   };
 }
 
@@ -156,7 +159,7 @@ function sanitizeWork(value: unknown, now = new Date()): AppState['world']['work
     const plantedAt = stamp(raw.plantedAt);
     const wateredAt = stamp(raw.wateredAt);
     farm.push({
-      id: raw.id, islandId: 'starter', x: tile.x, y: tile.y, crop: crop && plantedAt ? crop : '',
+      id: raw.id, islandId: FARM_ISLAND_ID, x: tile.x, y: tile.y, crop: crop && plantedAt ? crop : '',
       ...(crop && plantedAt ? { plantedAt } : {}),
       ...(crop && plantedAt && wateredAt ? { wateredAt } : {}),
       ...(count(raw.boostMinutes, 60 * 24 * 8) ? { boostMinutes: count(raw.boostMinutes, 60 * 24 * 8) } : {}),
@@ -203,12 +206,64 @@ function sanitizeWork(value: unknown, now = new Date()): AppState['world']['work
     for (const [key, day] of Object.entries(input)) if (typeof key === 'string' && typeof day === 'string' && validDate(day)) result[key.slice(0, 120)] = day;
     return result;
   };
+  const consumables: AppState['world']['work']['consumables'] = { ...base.consumables };
+  if (isRecord(value.consumables)) for (const key of Object.keys(consumables) as (keyof typeof consumables)[]) {
+    const raw = value.consumables[key];
+    consumables[key] = typeof raw === 'number' && Number.isFinite(raw) ? Math.min(limit, Math.max(0, Math.floor(raw))) : 0;
+  }
+  const rawWork = isRecord(value.work) ? value.work : {};
+  const claims: AppState['world']['work']['work']['claims'] = [];
+  const seenClaims = new Set<string>();
+  if (Array.isArray(rawWork.claims)) for (const raw of rawWork.claims.slice(-200)) {
+    if (!isRecord(raw) || typeof raw.key !== 'string' || !raw.key || seenClaims.has(raw.key)) continue;
+    if (typeof raw.activityId !== 'string' || typeof raw.targetKey !== 'string') continue;
+    const gains: Partial<Record<string, number>> = {};
+    if (isRecord(raw.gains)) for (const [id, amount] of Object.entries(raw.gains)) if (typeof amount === 'number' && Number.isFinite(amount) && amount >= 0) gains[id] = Math.min(limit, Math.floor(amount));
+    seenClaims.add(raw.key);
+    claims.push({
+      key: raw.key.slice(0, 160), activityId: raw.activityId.slice(0, 60), targetKey: raw.targetKey.slice(0, 80),
+      at: stamp(raw.at) ?? now.toISOString(), bucket: typeof raw.bucket === 'string' ? raw.bucket.slice(0, 80) : '',
+      xp: count(raw.xp), coins: count(raw.coins), gains: gains as Record<string, number>
+    });
+  }
+  const cooldowns: Record<string, string> = {};
+  if (isRecord(rawWork.cooldowns)) for (const [key, iso] of Object.entries(rawWork.cooldowns)) {
+    const at = typeof iso === 'string' ? Date.parse(iso) : NaN;
+    if (Number.isNaN(at) || at < now.getTime() - 24 * 60 * 60 * 1000) continue;
+    cooldowns[key.slice(0, 160)] = new Date(Math.min(at, now.getTime() + 7 * 24 * 60 * 60 * 1000)).toISOString();
+  }
+  const daily: Record<string, number> = {};
+  if (isRecord(rawWork.daily)) for (const [key, used] of Object.entries(rawWork.daily)) daily[key.slice(0, 60)] = count(used, 10_000);
+  const inProgress = (() => {
+    if (!isRecord(rawWork.inProgress)) return undefined;
+    const started = stamp(rawWork.inProgress.startedAt);
+    const ends = stamp(rawWork.inProgress.endsAt);
+    if (!started || !ends || typeof rawWork.inProgress.activityId !== 'string' || typeof rawWork.inProgress.targetKey !== 'string') return undefined;
+    return {
+      activityId: rawWork.inProgress.activityId.slice(0, 60),
+      targetKey: rawWork.inProgress.targetKey.slice(0, 80),
+      startedAt: started, endsAt: ends
+    };
+  })();
+  const portals = Array.isArray(rawWork.portals) ? [...new Set(rawWork.portals.filter((entry): entry is string => typeof entry === 'string' && entry.length < 80))].slice(0, 20) : [];
+  const workState = {
+    ...(typeof rawWork.selectedActivity === 'string' ? { selectedActivity: rawWork.selectedActivity.slice(0, 60) } : {}),
+    ...(inProgress ? { inProgress } : {}),
+    claims,
+    cooldowns,
+    daily,
+    dailyDate: validDate(rawWork.dailyDate) ? String(rawWork.dailyDate) : localDate(now),
+    portals
+  };
   return {
     resources,
+    consumables,
+    work: workState,
     farm,
     nodes,
     expeditions,
-    energy: typeof value.energy === 'number' && Number.isFinite(value.energy) ? Math.min(ENERGY_CAP, Math.max(0, Math.floor(value.energy))) : 0,
+    energy: typeof value.energy === 'number' && Number.isFinite(value.energy) ? Math.min(ENERGY_CAP, Math.max(0, Math.floor(value.energy))) : base.energy,
+    energyAt: stamp(value.energyAt),
     habitBoosts: dayMap(value.habitBoosts),
     habitEnergy: dayMap(value.habitEnergy),
     counts: {
@@ -220,6 +275,57 @@ function sanitizeWork(value: unknown, now = new Date()): AppState['world']['work
       transformed: count(isRecord(value.counts) ? value.counts.transformed : 0)
     }
   };
+}
+
+/** Batch 15: tool ownership is permanent, so unknown or duplicate records are dropped, never rewritten. */
+function sanitizeTools(value: unknown): AppState['tools'] {
+  const empty: AppState['tools'] = { owned: {}, equipped: {}, purchases: [] };
+  if (!isRecord(value)) return empty;
+  const owned: AppState['tools']['owned'] = {};
+  if (isRecord(value.owned)) for (const [id, raw] of Object.entries(value.owned)) {
+    const definition = toolById(id);
+    if (!definition || !isRecord(raw)) continue;
+    const record: ToolRecord = {
+      id: definition.id,
+      islandId: typeof raw.islandId === 'string' && ISLANDS.some(island => island.id === raw.islandId) ? raw.islandId : definition.islandId,
+      tier: raw.tier === 1 || raw.tier === 2 ? raw.tier : definition.tier,
+      purchasedAt: timestamp(raw.purchasedAt)
+    };
+    if (typeof raw.upgradedFrom === 'string' && toolById(raw.upgradedFrom)) record.upgradedFrom = raw.upgradedFrom as ToolId;
+    owned[definition.id] = record;
+  }
+  const equipped: Partial<Record<SkillSlot, ToolId>> = {};
+  if (isRecord(value.equipped)) for (const [slot, id] of Object.entries(value.equipped)) {
+    if (typeof id !== 'string' || !owned[id as keyof typeof owned]) continue;
+    const definition = toolById(id);
+    if (!definition || definition.slot !== slot) continue;
+    equipped[definition.slot] = definition.id as ToolId;
+  }
+  const purchases: AppState['tools']['purchases'] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(value.purchases)) for (const raw of value.purchases) {
+    if (!isRecord(raw) || typeof raw.id !== 'string' || seen.has(raw.id)) continue;
+    const definition = toolById(String(raw.toolId));
+    if (!definition) continue;
+    seen.add(raw.id);
+    purchases.push({
+      id: raw.id.slice(0, 120), toolId: definition.id,
+      xp: typeof raw.xp === 'number' && Number.isSafeInteger(raw.xp) && raw.xp >= 0 ? raw.xp : definition.price,
+      at: timestamp(raw.at),
+      ...(typeof raw.requestId === 'string' ? { requestId: raw.requestId.slice(0, 120) } : {})
+    });
+  }
+  // Every purchase must have left an owned tool behind; a purchase without ownership is repaired.
+  for (const purchase of purchases) {
+    if (owned[purchase.toolId]) continue;
+    const definition = TOOLS.find(entry => entry.id === purchase.toolId)!;
+    owned[definition.id] = { id: definition.id, islandId: definition.islandId, tier: definition.tier, purchasedAt: purchase.at };
+  }
+  if (!owned['hoe.basic']) {
+    owned['hoe.basic'] = { id: 'hoe.basic', islandId: 'starter', tier: 0, purchasedAt: new Date().toISOString() };
+  }
+  if (!equipped.hoe) equipped.hoe = 'hoe.basic';
+  return { owned, equipped, purchases };
 }
 
 export function sanitizeState(value: unknown, history?: unknown): AppState | null {
@@ -304,7 +410,7 @@ export function sanitizeState(value: unknown, history?: unknown): AppState | nul
     profile: { name: text(value.profile.name, '', 32), onboarded: value.profile.onboarded === true, startedAt: timestamp(value.profile.startedAt, base.profile.startedAt), startedDate: validDate(value.profile.startedDate) ? value.profile.startedDate : localDate(new Date(timestamp(value.profile.startedAt, base.profile.startedAt))) },
     island: { name: islandName, layout }, islands: worlds,
     preferences: { motion: value.preferences.motion === 'reduced' ? 'reduced' : 'gentle', theme: ['system', 'light', 'dark'].includes(String(value.preferences.theme)) ? value.preferences.theme as 'system' | 'light' | 'dark' : 'system', remindersEnabled: value.preferences.remindersEnabled === true, reminderTime: typeof value.preferences.reminderTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.preferences.reminderTime) ? value.preferences.reminderTime : '20:00', reminderTimes: isRecord(value.preferences.reminderTimes) ? Object.fromEntries(Object.entries(value.preferences.reminderTimes).filter(([id, time]) => habits.some(h => h.id === id) && typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)).slice(0, 20)) as Record<string, string> : {} },
-    habits, completions: [...byPair.values()].sort((a, b) => a.date.localeCompare(b.date) || a.completedAt.localeCompare(b.completedAt)), rewards, inventory, purchases,
+    habits, completions: [...byPair.values()].sort((a, b) => a.date.localeCompare(b.date) || a.completedAt.localeCompare(b.completedAt)), rewards, tools: sanitizeTools(value.tools), inventory, purchases,
     pets: { owned: ownedPets, placements: petPlacements },
     // Batch 13: saves made by older builds may carry weather or a night phase; they are ignored so the world is daylight for everyone.
     world: { upgrades, weather: 'sunshine', dayNightAuto: false, phase: 'day', work: sanitizeWork(rawWorld.work) },
@@ -312,7 +418,9 @@ export function sanitizeState(value: unknown, history?: unknown): AppState | nul
   };
   if (isRecord(value.rewards) && result.rewards.history.length) result.completions = result.completions.map(record => ({ ...record, xp: rewardXPForCompletion(result, record) }));
   // Batch 12 section 7: reconcile ownership and placements once, on every load, without data loss.
-  return repairItemState(result).state;
+  const repaired = repairItemState(result).state;
+  // Batch 15: the economy invariant is repaired on load, never thrown away.
+  return { ...repaired, rewards: repairEconomy(repaired.rewards) };
 }
 
 export function createHabit(title: string, iconChoice: HabitIcon = 'leaf', fields: Partial<Habit> = {}): Habit {

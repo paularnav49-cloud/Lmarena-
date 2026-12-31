@@ -1,13 +1,15 @@
 import type { AppState } from '../types';
-import { islandDefinition } from '../data/islands';
 import { escapeHtml } from '../components/ui';
-import { cropState, farmPlots, formatDuration, nodeState, positionedNodes, runWorkAction, work, type NodeDefinition } from '../data/world';
+import { cropState, farmPlots, formatDuration, nodeState, positionedNodes, work, ENERGY_CAP, type NodeDefinition } from '../data/world';
+import { activityStatus, beginActivity, cancelActivity, claimActivity, startExpeditionFor, abandonExpeditionFor, travelFor, type WorkOptions } from '../data/work';
+import { purchaseTool, equipTool } from '../data/tools';
+import { activityById } from '../data/activities';
+import type { CropId } from '../types';
 import { islandWorkPanel } from './work';
 
-// Batch 12 lives inside the existing View Island environment. This module owns the in-world work
-// drawer (farm, gathering, market, expeditions, forge, crystal, satchel, travel), the proximity
-// prompt and the bridge between the 3D scene and the work actions. Nothing here renders a page:
-// every control is an overlay of the landscape game that `startGame3d` already runs.
+// Batch 15 keeps the work drawer inside the existing landscape game. The drawer is a directory of
+// activities: selecting one never pays out, walking to the object begins the timed interaction and a
+// single explicit claim (or a second interact) resolves it exactly once.
 
 export interface WorkTarget {
   kind: 'plot' | 'node';
@@ -20,7 +22,7 @@ export interface WorkTarget {
 
 const TILE_STEP = 1.25;
 const TILE_CENTER = 3.5;
-const REACH = 1.9;
+export const REACH = 2.2;
 
 export const tileToWorld = (tile: { x: number; y: number }): { x: number; z: number } => ({ x: (tile.x - TILE_CENTER) * TILE_STEP, z: (tile.y - TILE_CENTER) * TILE_STEP });
 export const worldToTile = (x: number, z: number): { x: number; y: number } => ({ x: Math.round(x / TILE_STEP + TILE_CENTER), y: Math.round(z / TILE_STEP + TILE_CENTER) });
@@ -33,7 +35,7 @@ export function nearbyTargets(state: AppState, x: number, z: number, reach = REA
     const distance = Math.hypot(point.x - x, point.z - z);
     if (distance > reach) continue;
     const status = cropState(plot, now);
-    if (status.state === 'planted') targets.push({ kind: 'plot', id: plot.id, action: 'water', label: 'Water the plot', hint: status.label, distance });
+    if (status.state === 'planted') targets.push({ kind: 'plot', id: plot.id, action: 'water', label: work(state).work.inProgress?.activityId === 'water' ? 'Continue watering' : 'Water the plot', hint: status.label, distance });
     else if (status.state === 'ready') targets.push({ kind: 'plot', id: plot.id, action: 'harvest', label: 'Harvest', hint: status.label, distance });
     else if (status.state === 'growing') targets.push({ kind: 'plot', id: plot.id, label: 'Still growing', hint: `${status.label} · ${formatDuration(status.remainingMs)}`, distance });
     else targets.push({ kind: 'plot', id: plot.id, label: 'Plant a crop', hint: 'Open the farm to choose wheat, carrot or pumpkin', distance });
@@ -43,7 +45,7 @@ export function nearbyTargets(state: AppState, x: number, z: number, reach = REA
     const distance = Math.hypot(point.x - x, point.z - z);
     if (distance > reach) continue;
     const status = nodeState(state, node, now);
-    if (status.ready) targets.push({ kind: 'node', id: `${node.islandId}:${node.id}`, action: 'collect', label: node.kind === 'hole' ? 'Cast the line' : node.kind === 'dig' ? 'Dig here' : 'Collect', hint: node.name, distance });
+    if (status.ready) targets.push({ kind: 'node', id: `${node.islandId}:${node.id}`, action: 'collect', label: node.kind === 'hole' ? 'Cast the line' : node.kind === 'dig' ? 'Dig here' : node.kind === 'branch' ? 'Gather branches' : node.kind === 'bush' ? 'Pick berries' : node.kind === 'vein' ? 'Mine the vein' : node.kind === 'sandstone' ? 'Cut sandstone' : 'Collect', hint: node.name, distance });
     else targets.push({ kind: 'node', id: `${node.islandId}:${node.id}`, label: 'Resting', hint: `${node.name} · ${formatDuration(status.remainingMs)}`, distance });
   }
   return targets.sort((a, b) => a.distance - b.distance);
@@ -51,40 +53,22 @@ export function nearbyTargets(state: AppState, x: number, z: number, reach = REA
 
 export const promptFor = (state: AppState, x: number, z: number, now = new Date()): WorkTarget | undefined => nearbyTargets(state, x, z, REACH, now)[0];
 
-const PANEL_TABS: { key: string; label: string; icon: string }[] = [
-  { key: 'farm', label: 'Farm', icon: '🌾' },
-  { key: 'gather', label: 'Gather', icon: '🌳' },
-  { key: 'market', label: 'Market', icon: '🪙' },
-  { key: 'expedition', label: 'Expeditions', icon: '🏕️' },
-  { key: 'forge', label: 'Forge', icon: '🔨' },
-  { key: 'crystal', label: 'Crystal', icon: '💎' },
-  { key: 'satchel', label: 'Satchel', icon: '🎒' },
-  { key: 'travel', label: 'Travel', icon: '🧭' }
-];
-
-const tabsForTheme = (theme: string): string[] => theme === 'forest' ? ['gather', 'satchel', 'travel']
-  : theme === 'desert' ? ['market', 'satchel', 'travel']
-    : theme === 'snow' ? ['expedition', 'satchel', 'travel']
-      : theme === 'volcanic' ? ['forge', 'satchel', 'travel']
-        : theme === 'crystal' ? ['crystal', 'satchel', 'travel']
-          : ['farm', 'satchel', 'travel'];
+type PanelTab = 'directory' | 'shop' | 'shop-tools' | 'shop-items' | 'tools' | 'satchel' | 'travel';
+type TabKey = 'directory' | 'shop' | 'tools' | 'satchel' | 'travel';
+const PANEL_TABS: TabKey[] = ['directory', 'shop', 'tools', 'satchel', 'travel'];
+const TAB_LABELS: Record<TabKey, string> = { directory: '⛏ Work', shop: '🛒 Shop', tools: '🔧 Tools', satchel: '🎒 Satchel', travel: '🧭 Travel' };
 
 /** The landscape work drawer, part of the game HUD, hidden until the player opens it. */
-export function gameWorkDrawer(state: AppState): string {
-  const theme = islandDefinition(state.islands.activeId)?.theme ?? 'green';
-  const tabs = tabsForTheme(theme);
+export function gameWorkDrawer(state: AppState, tab: PanelTab = 'directory'): string {
   const energy = work(state).energy;
   return `<div class="game-work" data-open="false" aria-hidden="true" aria-label="Island work">
     <div class="game-work__head">
       <strong>${escapeHtml(state.island.name)}</strong>
-      <span class="game-work__energy">⚡ ${energy}</span>
+      <span class="game-work__energy">⚡ ${energy} / ${ENERGY_CAP}</span>
       <button type="button" class="game-work__close" data-game-action="work-close" aria-label="Close island work">✕</button>
     </div>
-    <div class="game-work__tabs" role="tablist">${tabs.map((key, index) => {
-      const tab = PANEL_TABS.find(entry => entry.key === key)!;
-      return `<button type="button" role="tab" class="game-work__tab ${index === 0 ? 'is-active' : ''}" data-game-action="work-tab" data-panel="${tab.key}">${tab.icon} ${tab.label}</button>`;
-    }).join('')}</div>
-    <div class="game-work__body" data-work-body>${islandWorkPanel(state)}</div>
+    <div class="game-work__tabs" role="tablist">${PANEL_TABS.map(key => `<button type="button" role="tab" class="game-work__tab ${key === tab ? 'is-active' : ''}" data-game-action="work-tab" data-panel="${key}">${TAB_LABELS[key]}</button>`).join('')}</div>
+    <div class="game-work__body" data-work-body>${islandWorkPanel(state, tab)}</div>
   </div>
   <div class="game-prompt" data-open="false" aria-live="polite"><span class="game-prompt__text"></span><button type="button" class="game-prompt__button" data-game-action="work-prompt"></button></div>
   <div class="game-toast" data-open="false" role="status"></div>`;
@@ -116,6 +100,7 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
   let target: WorkTarget | undefined;
   let position = { x: 0, z: 0 };
   let toastTimer = 0;
+  let tab: PanelTab = 'directory';
 
   const isOpen = (): boolean => drawer?.dataset.open === 'true';
 
@@ -129,9 +114,12 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
 
   const refresh = (): void => {
     if (!body) return;
-    body.innerHTML = islandWorkPanel(options.getState());
+    body.innerHTML = islandWorkPanel(options.getState(), tab);
     const energy = drawer?.querySelector<HTMLElement>('.game-work__energy');
-    if (energy) energy.textContent = `⚡ ${work(options.getState()).energy}`;
+    if (energy) energy.textContent = `⚡ ${work(options.getState()).energy} / ${ENERGY_CAP}`;
+    drawer?.querySelectorAll<HTMLElement>('.game-work__tab').forEach(element => {
+      element.classList.toggle('is-active', (element.dataset.panel ?? 'directory') === tab);
+    });
   };
 
   const setOpen = (open: boolean): void => {
@@ -142,11 +130,31 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
     options.onOpenChange?.(open);
   };
 
-  const scrollToPanel = (panel: string): void => {
-    const scroll = panel === 'satchel' ? 'Your satchel' : panel === 'travel' ? 'Fast travel' : '';
-    if (!body || !scroll) return;
-    const heading = [...body.querySelectorAll<HTMLElement>('h2')].find(element => (element.textContent ?? '').includes(scroll));
-    heading?.closest('section')?.scrollIntoView({ block: 'nearest' });
+  const applyOutcome = (outcome: { state: AppState; message: string; ok: boolean }): void => {
+    if (outcome.state !== options.getState()) options.apply(() => outcome.state);
+    toast(outcome.message);
+    refresh();
+    updatePrompt();
+  };
+
+  const begin = (activityId: string, key: string, extra: WorkOptions = {}): void => {
+    applyOutcome(beginActivity(options.getState(), activityId, key, extra));
+  };
+
+  const claim = (activityId: string, key: string, extra: WorkOptions = {}): void => {
+    const result = claimActivity(options.getState(), activityId, key, extra);
+    applyOutcome(result);
+  };
+
+  /** One press: begin when available, claim when the interaction is ready. */
+  const interactActivityOrBegin = (activityId: string, key: string, extra: WorkOptions = {}): void => {
+    const state = options.getState();
+    const activity = activityById(activityId);
+    if (!activity) { toast('That activity is not available here.'); return; }
+    const status = activityStatus(state, activity, key);
+    if (status.state === 'READY_TO_CLAIM') claim(activityId, key, extra);
+    else if (status.state === 'AVAILABLE' || status.state === 'NAVIGATING') begin(activityId, key, extra);
+    else toast(status.reason);
   };
 
   const updatePrompt = (): void => {
@@ -160,31 +168,41 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
     promptButton.disabled = false;
   };
 
-  const run = (action: string, payload: Record<string, string>): void => {
-    const result = runWorkAction(options.getState(), action, payload);
-    if (result.state !== options.getState()) options.apply(() => result.state);
-    toast(result.message);
-    refresh();
-    updatePrompt();
+  const nodeActivity = (kind: string): string => {
+    const map: Record<string, string> = { tree: 'chop', branch: 'branches', bush: 'forage', deposit: 'mine-rock', vein: 'mine-vein', sandstone: 'quarry', hole: 'fish', dig: 'dig', crystal: 'extract' };
+    return map[kind] ?? 'collect';
   };
 
   const interact = (key: string): void => {
     const state = options.getState();
-    const [, nodeId] = key.split(':');
     if (key.startsWith('plot:')) {
-      const plot = farmPlots(state, state.islands.activeId).find(entry => entry.id === nodeId);
+      const plotId = key.slice(5);
+      const plot = farmPlots(state, state.islands.activeId).find(entry => entry.id === plotId);
       if (!plot) return;
       const status = cropState(plot);
-      if (status.state === 'planted') run('water', { plot: plot.id });
-      else if (status.state === 'ready') run('harvest', { plot: plot.id });
-      else { setOpen(true); scrollToPanel('farm'); }
+      if (status.state === 'planted') interactActivityOrBegin('water', plot.id);
+      else if (status.state === 'ready') interactActivityOrBegin('harvest', plot.id, { crop: (plot.crop || undefined) as CropId | undefined });
+      else { tab = 'directory'; setOpen(true); toast('Choose a seed on the farm card to sow this plot.'); }
       return;
     }
     const node = positionedNodes(state, state.islands.activeId).find(entry => `${entry.islandId}:${entry.id}` === key);
     if (!node) return;
     const status = nodeState(state, node);
+    const activityId = nodeActivity(node.kind);
+    const workState = work(options.getState()).work;
+    if (workState.inProgress?.activityId === activityId && workState.inProgress.targetKey === key) { interactActivityOrBegin(activityId, key); return; }
     if (!status.ready) { toast(`${node.name} is resting for another ${formatDuration(status.remainingMs)}.`); return; }
-    run('collect', { node: key });
+    interactActivityOrBegin(activityId, key);
+  };
+
+  /** Compatibility bridge for callers that still send data-action="work-water" style events. */
+  const legacy = (action: string, dataset: DOMStringMap): { activityId: string; key: string; extra: WorkOptions } | undefined => {
+    const map: Record<string, string> = { plant: 'sow', water: 'water', harvest: 'harvest', collect: 'chop', 'expedition-start': 'expedition' };
+    const activityId = map[action];
+    if (!activityId) return undefined;
+    const key = dataset.target ?? dataset.plot ?? dataset.node ?? '';
+    const extra: WorkOptions = { crop: (dataset.crop || undefined) as CropId | undefined, recipe: dataset.recipe || undefined, exchange: dataset.exchange || undefined, resource: (dataset.resource || undefined) as WorkOptions['resource'] };
+    return { activityId, key, extra };
   };
 
   const onClick = (event: Event): void => {
@@ -192,7 +210,7 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
     if (!element || !root.contains(element)) return;
     const gameAction = element.dataset.gameAction;
     if (gameAction === 'work-close') { setOpen(false); event.preventDefault(); return; }
-    if (gameAction === 'work-tab') { scrollToPanel(element.dataset.panel ?? ''); event.preventDefault(); return; }
+    if (gameAction === 'work-tab') { tab = (element.dataset.panel ?? 'directory') as PanelTab; refresh(); event.preventDefault(); return; }
     if (gameAction === 'work-prompt') {
       if (target?.action) interact(target.kind === 'plot' ? `plot:${target.id}` : target.id);
       else { setOpen(true); }
@@ -204,10 +222,29 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
     event.preventDefault();
     event.stopPropagation();
     const dataset = element.dataset;
-    run(action.replace(/^work-/, ''), {
-      id: dataset.id ?? '', island: dataset.id ?? '', kind: dataset.id ?? '',
-      plot: dataset.plot ?? '', crop: dataset.crop ?? '', node: dataset.node ?? ''
-    });
+    const state = options.getState();
+    switch (action) {
+      case 'work-tab': tab = (dataset.panel ?? 'directory') as PanelTab; refresh(); return;
+      case 'work-begin': begin(dataset.id ?? '', dataset.target ?? '', { recipe: dataset.recipe, exchange: dataset.exchange, resource: dataset.resource as WorkOptions['resource'], toolId: dataset.tool, island: dataset.island }); return;
+      case 'work-claim': claim(dataset.id ?? '', dataset.target ?? '', { recipe: dataset.recipe, exchange: dataset.exchange, resource: dataset.resource as WorkOptions['resource'], toolId: dataset.tool }); return;
+      case 'work-cancel': applyOutcome(cancelActivity(state)); return;
+      case 'work-travel': applyOutcome(travelFor(state, dataset.id ?? dataset.target ?? '')); return;
+      case 'work-expedition-start': applyOutcome(startExpeditionFor(state, dataset.id ?? '')); return;
+      case 'work-expedition-abandon': applyOutcome(abandonExpeditionFor(state)); return;
+      case 'tool-buy': {
+        const result = purchaseTool(state, dataset.id ?? '');
+        toast(result.message);
+        if (result.ok) options.apply(() => result.state);
+        refresh();
+        return;
+      }
+      case 'tool-equip': if (dataset.id) { options.apply(current => equipTool(current, dataset.id as never)); toast('Tool equipped.'); refresh(); } return;
+      default: {
+        const mapped = legacy(action.replace(/^work-/, ''), dataset);
+        if (!mapped) { toast('That action is not available here.'); return; }
+        interactActivityOrBegin(mapped.activityId, mapped.key, mapped.extra);
+      }
+    }
   };
 
   const onKey = (event: KeyboardEvent): void => { if (event.key === 'Escape' && isOpen()) { setOpen(false); event.stopPropagation(); } };

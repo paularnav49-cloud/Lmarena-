@@ -30,7 +30,7 @@ export function normalizeEconomy(value: unknown): EconomyConfig {
 }
 
 export function defaultRewards(config: EconomyConfig = DEFAULT_ECONOMY): RewardState {
-  return { config: normalizeEconomy(config), xp: 0, coins: 0, nonLedgerSpend: 0, history: [], ledger: [], dailyBonuses: {} };
+  return { config: normalizeEconomy(config), xp: 0, xpAvailable: 0, xpLifetime: 0, coins: 0, nonLedgerSpend: 0, history: [], ledger: [], dailyBonuses: {} };
 }
 
 export function xpForDifficulty(difficulty: HabitDifficulty, config: EconomyConfig = DEFAULT_ECONOMY): number { return config.xp[difficulty]; }
@@ -86,7 +86,8 @@ export function awardCompletion(rewards: RewardState, completion: Completion, no
   let next = rewards;
   if (xp > 0 && Number.isSafeInteger(next.xp + xp)) {
     const event: RewardEvent = { id, kind: 'completion', habitId: completion.habitId, completionId: completion.id, date: completion.date, title: completion.title, xp, at };
-    next = { ...next, xp: next.xp + xp, history: [...next.history, event] };
+    // Batch 15: a habit completion credits spendable and lifetime XP together.
+    next = { ...next, xp: next.xp + xp, xpAvailable: next.xpAvailable + xp, xpLifetime: next.xpLifetime + xp, history: [...next.history, event] };
   } else if (xp === 0) {
     const event: RewardEvent = { id, kind: 'completion', habitId: completion.habitId, completionId: completion.id, date: completion.date, title: completion.title, xp: 0, at };
     next = { ...next, history: [...next.history, event] };
@@ -121,9 +122,10 @@ export function reverseCompletion(rewards: RewardState, completion: Completion, 
   if (!award && !transaction) return reverseDailyBonus(rewards, completion.date, now, reason);
   let next = rewards;
   if (award) {
-    const xp = -Math.min(award.xp, next.xp);
+    // Undo removes spendable XP only: lifetime XP — and therefore the level — never goes backwards.
+    const xp = -Math.min(award.xp, next.xpAvailable);
     const event: RewardEvent = { id: `${reason}:${award.id}`, kind: reason, habitId: completion.habitId, completionId: completion.id, date: completion.date, title: completion.title, xp, at: now.toISOString(), reverses: award.id };
-    if (!next.history.some(item => item.id === event.id)) next = { ...next, xp: next.xp + xp, history: [...next.history, event] };
+    if (!next.history.some(item => item.id === event.id)) next = { ...next, xp: next.xp + xp, xpAvailable: next.xpAvailable + xp, history: [...next.history, event] };
   }
   if (transaction) next = coin(next, { id: `${reason}:${transaction.id}`, kind: 'completion-reversal', habitId: completion.habitId, completionId: completion.id, title: completion.title, date: completion.date, amount: -transaction.amount, at: now.toISOString(), reason, reverses: transaction.id });
   return reverseDailyBonus(next, completion.date, now, reason);
@@ -173,9 +175,16 @@ export function sanitizeRewards(value: unknown): RewardState {
     state = coin(state, { id: 'opening-balance', kind: 'opening-balance', date: localDate(new Date(at)), amount: value.coins, at, title: 'Existing coin balance' });
   }
   if (!state.history.length && typeof value.xp === 'number' && Number.isSafeInteger(value.xp) && value.xp > 0 && value.xp <= LIMIT) state = { ...state, xp: value.xp };
+  // Batch 15 schema 7: XP is split into spendable and lifetime. Older saves carry a single number,
+  // which is grandfathered into both counters so nobody loses purchasing power or a level (§15.3).
+  const legacyXp = Number.isSafeInteger(state.xp) ? state.xp : 0;
+  const rawAvailable = integer(value.xpAvailable, legacyXp);
+  const rawLifetime = integer(value.xpLifetime, legacyXp);
+  const xpLifetime = Math.max(rawLifetime, legacyXp, 0);
+  const xpAvailable = Math.max(0, Math.min(rawAvailable, xpLifetime));
   const nonLedgerSpend = integer(value.nonLedgerSpend, 0);
   const testingCoinAdjustment = integer(value.testingCoinAdjustment, 0, -LIMIT, LIMIT);
-  return { ...state, nonLedgerSpend, testingCoinAdjustment, coins: Math.max(0, state.coins - nonLedgerSpend + testingCoinAdjustment) };
+  return { ...state, xp: xpAvailable, xpAvailable, xpLifetime, nonLedgerSpend, testingCoinAdjustment, coins: Math.max(0, state.coins - nonLedgerSpend + testingCoinAdjustment) };
 }
 
 export function rewardXPForCompletion(state: AppState, completion: Completion): number { return activeAward(state.rewards.history, completion.id)?.xp ?? 0; }
@@ -201,8 +210,9 @@ export function signed(value: number): string { return `${value > 0 ? '+' : valu
 export function rewardFeedback(before: AppState, after: AppState, date: string, action: 'complete' | 'undo' | 'deletion'): string {
   const xp = after.rewards.xp - before.rewards.xp;
   const coins = after.rewards.coins - before.rewards.coins;
-  const oldLevel = levelProgress(before.rewards.xp, before.rewards.config).level;
-  const newLevel = levelProgress(after.rewards.xp, after.rewards.config).level;
+  const lifetime = (rewards: RewardState): number => Math.max(rewards.xpLifetime ?? 0, rewards.xpAvailable ?? rewards.xp);
+  const oldLevel = levelProgress(lifetime(before.rewards), before.rewards.config).level;
+  const newLevel = levelProgress(lifetime(after.rewards), after.rewards.config).level;
   const parts: string[] = [];
   if (action === 'undo' || action === 'deletion') parts.push(action === 'undo' ? 'Check-in undone.' : 'Habit deleted.');
   else parts.push('Nicely done!');

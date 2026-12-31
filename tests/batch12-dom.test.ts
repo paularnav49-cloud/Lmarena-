@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { defaultState } from '../src/data/state';
 import { plantCrop, farmPlots, work } from '../src/data/world';
 import { wireGameWork } from '../src/features/gamework';
+import { beginActivity } from '../src/data/work';
 import type { AppState } from '../src/types';
 
 // A deliberately small DOM stand-in: enough to exercise the in-world drawer wiring (querySelector,
@@ -134,21 +135,35 @@ test('the drawer opens and closes inside the running game without touching the p
   assert.equal(app.api.isOpen(), false, 'Escape closes the drawer instead of leaving the island');
 });
 
-test('an in-world water action runs on the live game state and reports back in the HUD', () => {
+test('water is a timed interaction: the drawer starts it and a separate claim resolves it once', () => {
   const base = defaultState();
   const plot = farmPlots(base)[0];
   const planted = plantCrop(base, plot.id, 'wheat', new Date('2026-12-30T09:00:00Z'));
   const app = harness(planted);
 
   app.api.open();
-  app.click({ action: 'work-water', plot: plot.id });
+  app.click({ action: 'work-water', id: 'water', target: plot.id });
 
-  const after = app.state().world.work.farm.find(entry => entry.id === plot.id)!;
-  assert.ok(after.wateredAt, 'watering happened inside the game, on the shared state');
-  assert.equal(work(app.state()).counts.planted, 1);
-  assert.match(app.toast.textContent, /Watered/i);
-  assert.equal(app.toast.dataset.open, 'true');
-  assert.match(app.body.innerHTML, /Wheat/, 'the drawer re-renders from the new state');
+  // Selecting the activity must not pay anything: it only records an interaction.
+  assert.equal(app.state().world.work.farm.find(entry => entry.id === plot.id)?.wateredAt, undefined, 'a tap never completes work');
+  assert.equal(app.state().world.work.work.inProgress?.activityId, 'water');
+  assert.equal(app.state().world.work.work.inProgress?.targetKey, plot.id);
+
+  // A finished interaction resolves through the single claim gateway.
+  const started = beginActivity(planted, 'water', plot.id, {}, new Date(Date.now() - 5000)).state;
+  const claimApp = harness(started);
+  claimApp.api.open();
+  claimApp.click({ action: 'work-claim', id: 'water', target: plot.id });
+
+  assert.ok(claimApp.state().world.work.farm.find(entry => entry.id === plot.id)?.wateredAt, 'claiming watered the plot on the shared state');
+  assert.match(claimApp.toast.textContent, /Watered/i);
+  assert.equal(claimApp.toast.dataset.open, 'true');
+  assert.match(claimApp.body.innerHTML, /Wheat/, 'the drawer re-renders from the new state');
+
+  // Claiming the same interaction twice cannot pay twice.
+  const again = claimApp.state();
+  claimApp.click({ action: 'work-claim', id: 'water', target: plot.id });
+  assert.equal(claimApp.state(), again, 'a repeat claim changes nothing');
 });
 
 test('walking up to a crop offers the action as a prompt, not a page', () => {
@@ -172,18 +187,22 @@ test('walking up to a crop offers the action as a prompt, not a page', () => {
   button.dataset.gameAction = 'work-prompt';
   button.closestResult = button;
   app.prompt.dispatch('click', { target: button, preventDefault: () => {}, stopPropagation: () => {} });
-  assert.ok(app.state().world.work.farm.find(entry => entry.id === plot.id)?.wateredAt, 'the prompt performs the action');
+  assert.equal(app.state().world.work.work.inProgress?.activityId, 'water', 'the prompt begins the interaction');
+  assert.equal(app.state().world.work.farm.find(entry => entry.id === plot.id)?.wateredAt, undefined, 'the prompt alone pays nothing');
 });
 
-test('double-tapping a node collects it once and the game keeps running', () => {
+test('double-tapping a node claims once and the game keeps running', () => {
   const forest = { ...defaultState(), islands: { ...defaultState().islands, unlockedIds: ['starter', 'forest'], activeId: 'forest', layouts: { starter: [], forest: [] }, names: { starter: 'Home', forest: 'Forest' } } };
-  const app = harness(forest);
-  app.api.interact('forest:tree-1');
-  assert.equal(work(app.state()).resources.wood, 3);
-  assert.match(app.toast.textContent, /timber/i);
-  app.api.interact('forest:tree-1');
-  assert.equal(work(app.state()).resources.wood, 3, 'a second tap cannot double-collect a resting node');
-  assert.match(app.toast.textContent, /resting/i);
+  const ready = beginActivity(forest, 'branches', 'forest:branch-1', {}, new Date(Date.now() - 10_000)).state;
+  assert.ok(ready.world.work.work.inProgress, 'the branch pile interaction started without any tool');
+  const app = harness(ready);
+  app.api.interact('forest:branch-1');
+  const branches = work(app.state()).resources.branch;
+  assert.ok(branches > 0, 'the finished interaction pays its branches');
+  assert.match(app.toast.textContent, /branch/i);
+  app.api.interact('forest:branch-1');
+  assert.equal(work(app.state()).resources.branch, branches, 'a second tap cannot double-collect a resting node');
+  assert.match(app.toast.textContent, /resting|just claimed/i);
 });
 
 test('the drawer stops listening when the viewer closes', () => {
