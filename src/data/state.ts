@@ -24,7 +24,7 @@ export function defaultState(): AppState {
     island: { name: 'Evergreen Isle', layout: [] },
     islands: defaultIslandProgress(),
     preferences: { motion: 'gentle', theme: 'system', remindersEnabled: false, reminderTime: '20:00', reminderTimes: {} },
-    habits: [], completions: [], rewards: defaultRewards(), inventory: [], purchases: [], pets: { owned: [], placements: {} }, world: { upgrades: { starter: 1 }, weather: 'auto', dayNightAuto: true, phase: 'afternoon', work: { ...emptyWork(), farm: defaultFarm() } }, achievements: { claimed: [] }, missions: { date: localDate(), claimed: [] }
+    habits: [], completions: [], rewards: defaultRewards(), inventory: [], purchases: [], pets: { owned: [], placements: {} }, world: { upgrades: { starter: 1 }, weather: 'sunshine', dayNightAuto: false, phase: 'day', work: { ...emptyWork(), farm: defaultFarm() } }, achievements: { claimed: [] }, missions: { date: localDate(), claimed: [] }
   };
 }
 
@@ -295,8 +295,6 @@ export function sanitizeState(value: unknown, history?: unknown): AppState | nul
   const rawWorld = isRecord(value.world) ? value.world : {};
   const upgrades: Record<string,number> = {};
   for (const id of unlockedIds) upgrades[id] = isRecord(rawWorld.upgrades) && Number.isInteger(rawWorld.upgrades[id]) ? Math.max(1,Math.min(5,Number(rawWorld.upgrades[id]))) : 1;
-  const weatherValues = ['auto','sunshine','rain','fog','snowfall','falling-leaves'];
-  const phases = ['morning','afternoon','sunset','night'];
   const missionDate = localDate();
   const missionIds: string[] = missionSet(missionDate).map(m=>m.id);
   const claimedMissions = isRecord(value.missions) && value.missions.date===localDate() && Array.isArray(value.missions.claimed) ? [...new Set(value.missions.claimed.filter((id):id is string=>typeof id==='string'&&missionIds.includes(id)))]:[];
@@ -308,7 +306,8 @@ export function sanitizeState(value: unknown, history?: unknown): AppState | nul
     preferences: { motion: value.preferences.motion === 'reduced' ? 'reduced' : 'gentle', theme: ['system', 'light', 'dark'].includes(String(value.preferences.theme)) ? value.preferences.theme as 'system' | 'light' | 'dark' : 'system', remindersEnabled: value.preferences.remindersEnabled === true, reminderTime: typeof value.preferences.reminderTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value.preferences.reminderTime) ? value.preferences.reminderTime : '20:00', reminderTimes: isRecord(value.preferences.reminderTimes) ? Object.fromEntries(Object.entries(value.preferences.reminderTimes).filter(([id, time]) => habits.some(h => h.id === id) && typeof time === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)).slice(0, 20)) as Record<string, string> : {} },
     habits, completions: [...byPair.values()].sort((a, b) => a.date.localeCompare(b.date) || a.completedAt.localeCompare(b.completedAt)), rewards, inventory, purchases,
     pets: { owned: ownedPets, placements: petPlacements },
-    world: { upgrades, weather: weatherValues.includes(String(rawWorld.weather)) ? rawWorld.weather as AppState['world']['weather'] : 'auto', dayNightAuto: rawWorld.dayNightAuto !== false, phase: phases.includes(String(rawWorld.phase)) ? rawWorld.phase as AppState['world']['phase'] : 'afternoon', work: sanitizeWork(rawWorld.work) },
+    // Batch 13: saves made by older builds may carry weather or a night phase; they are ignored so the world is daylight for everyone.
+    world: { upgrades, weather: 'sunshine', dayNightAuto: false, phase: 'day', work: sanitizeWork(rawWorld.work) },
     achievements: { claimed: claimedAchievements }, missions: { date: missionDate, claimed: claimedMissions }
   };
   if (isRecord(value.rewards) && result.rewards.history.length) result.completions = result.completions.map(record => ({ ...record, xp: rewardXPForCompletion(result, record) }));
