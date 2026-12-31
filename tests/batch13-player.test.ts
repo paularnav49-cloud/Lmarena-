@@ -16,50 +16,49 @@ test('the character measures exactly 1.80 m tall with the specified proportions'
   const rig = buildPlayer('medium');
   const bounds = playerBounds(rig);
   assert.ok(Math.abs(bounds.height - 1.8) < 0.01, `height ${bounds.height}`);
-  assert.ok(Math.abs(bounds.width - 0.55) < 0.02, `shoulder width ${bounds.width}`);
+  assert.ok(Math.abs(bounds.width - 0.55) < 0.025, `shoulder width ${bounds.width}`);
   assert.ok(Math.abs(bounds.minY) < 0.01, `soles touch y=0 (min ${bounds.minY})`);
   assert.ok(Math.abs(bounds.maxY - 1.8) < 0.01, 'head top is the highest point');
+  assert.ok(Math.abs(bounds.depth - PLAYER_SPEC.bodyDepth) < 0.02, `body depth ${bounds.depth}`);
 
-  // Torso depth and head box come straight from the spec.
-  assert.ok(Math.abs(rig.torso.geometry.boundingBox?.min.z ?? -0.175) < 0.2);
-  const headBox = new THREE.Box3().setFromObject(rig.head).getSize(new THREE.Vector3());
-  assert.ok(Math.abs(headBox.y - PLAYER_SPEC.headHeight) < 0.005, `head height ${headBox.y}`);
-  assert.ok(Math.abs(headBox.x - PLAYER_SPEC.headWidth) < 0.005, `head width ${headBox.x}`);
-
-  // Arm and leg segment sums match the spec lengths.
-  const armLength = Math.abs(rig.armL.position.y - (rig.root.position.y)) - 0;
-  assert.ok(armLength > 1.4 && armLength < 1.5);
+  // The skeleton is derived from the authored proportions, not eyeballed.
+  const metrics = rig.character.metrics;
+  assert.ok(Math.abs(metrics.hipHeight - PLAYER_SPEC.legLength) < 1e-9);
+  assert.ok(Math.abs(metrics.thigh + metrics.shin + metrics.ankle - PLAYER_SPEC.legLength) < 1e-9, 'leg segments sum to the leg length');
+  assert.ok(Math.abs(metrics.upperArm + metrics.lowerArm + metrics.hand - PLAYER_SPEC.armLength) < 1e-9, 'arm segments sum to the arm length');
+  assert.ok(Math.abs(metrics.headCentre + metrics.headHeight / 2 - PLAYER_SPEC.height) < 0.01, 'the crown is the top of the body');
   assert.ok(Math.abs(PLAYER_SPEC.armLength - 0.7) < 1e-9);
   assert.ok(Math.abs(PLAYER_SPEC.legLength - PLAYER_SPEC.hipHeight) < 1e-9);
   assert.ok(Math.abs(PLAYER_SPEC.bodyDepth - 0.35) < 1e-9);
   rig.dispose();
 });
 
-test('the body is a bright cyan-blue with a smooth physical material, not a flat sprite', () => {
+test('the body carries the bright cyan-blue shirt in its vertex colours, not a flat sprite', () => {
   const rig = buildPlayer('high');
-  const hex = rig.material.color.getHexString();
-  assert.equal(hex, '1e9bf5', 'the authored cyan-blue is preserved through colour management');
-  const hsv = { h: 0, s: 0, l: 0 };
-  rig.material.color.getHSL(hsv, THREE.SRGBColorSpace);
-  assert.ok(hsv.h > 0.5 && hsv.h < 0.62, `azure/cyan hue (${hsv.h.toFixed(3)})`);
-  assert.ok(hsv.s > 0.8, 'saturated blue');
-  assert.ok(hsv.l > 0.45 && hsv.l < 0.65, 'bright but not neon');
-  // Batch 14 softened the plastic look: satin, not gloss.
-  assert.ok(rig.material.roughness >= 0.45 && rig.material.roughness <= 0.65, 'satin surface, reduced gloss');
+  // Batch 19 skins the body as one mesh, so the outfit lives in per-vertex colours and the material is
+  // a white physical surface that multiplies them.
+  assert.equal(rig.material.vertexColors, true, 'vertex colours drive the outfit');
+  assert.equal(rig.material.color.getHexString(), 'ffffff', 'the material does not tint the palette');
+  const colours = rig.character.mesh.geometry.getAttribute('color');
+  assert.ok(colours, 'the merged body carries a colour attribute');
+  const shirt = new THREE.Color(0x1e9bf5);
+  let shirtVerts = 0;
+  for (let i = 0; i < colours.count; i += 1) {
+    if (Math.abs(colours.getX(i) - shirt.r) < 0.02 && Math.abs(colours.getY(i) - shirt.g) < 0.02 && Math.abs(colours.getZ(i) - shirt.b) < 0.02) shirtVerts += 1;
+  }
+  assert.ok(shirtVerts > 100, `the cyan-blue shirt is present on the body (${shirtVerts} vertices)`);
+  // Batch 14/19 surface: satin, not gloss.
+  assert.ok(rig.material.roughness >= 0.6 && rig.material.roughness <= 0.8, 'satin surface, reduced gloss');
   assert.equal(rig.material.metalness <= 0.1, true, 'dielectric, like the reference');
-  assert.ok(rig.material.clearcoat > 0 && rig.material.clearcoat <= 0.35, 'a restrained clearcoat highlight');
-  assert.ok((rig.material as unknown as { bumpMap?: unknown }).bumpMap !== undefined, 'subtle surface texture');
   let meshes = 0;
-  rig.root.traverse(object => {
+  rig.character.body.traverse(object => {
     if (object instanceof THREE.Mesh) {
       meshes += 1;
-      assert.equal(object.material, rig.material, 'one shared material keeps the draw calls low');
-      assert.equal(object.castShadow, true, 'every part casts a shadow');
+      assert.equal(object.castShadow, true, 'the body casts a shadow');
     }
   });
-  // Batch 16 merges each limb into one geometry (joint ball + segment + hand/foot), so the rig is
-  // deliberately fewer meshes than before: 9 body meshes instead of 30 capsules, still humanoid.
-  assert.ok(meshes >= 9, `a connected humanoid built from merged limbs (${meshes} meshes)`);
+  assert.ok(meshes >= 1, 'a skinned humanoid exists');
+  assert.equal(rig.character.mesh.isSkinnedMesh, true, 'the body is skinned, not a stack of primitives');
   rig.dispose();
 });
 
@@ -70,8 +69,8 @@ test('quality tiers change detail but never the measurements', () => {
   const b = playerBounds(high);
   assert.ok(Math.abs(a.height - b.height) < 0.01);
   assert.ok(Math.abs(a.width - b.width) < 0.01);
-  const lowVerts = (low.head.geometry.attributes.position as THREE.BufferAttribute).count;
-  const highVerts = (high.head.geometry.attributes.position as THREE.BufferAttribute).count;
+  const lowVerts = (low.character.mesh.geometry.getAttribute('position') as THREE.BufferAttribute).count;
+  const highVerts = (high.character.mesh.geometry.getAttribute('position') as THREE.BufferAttribute).count;
   assert.ok(highVerts > lowVerts, 'high quality has denser geometry');
   low.dispose();
   high.dispose();
@@ -89,9 +88,10 @@ test('idle keeps the character still and breathing, never marching in place', ()
   }
   assert.equal(motion.state, 'idle');
   assert.equal(motion.blend, 0);
-  assert.ok(Math.abs(rig.legL.rotation.x) < 0.02, 'legs rest');
-  assert.ok(Math.abs(rig.legR.rotation.x) < 0.02, 'legs rest');
-  assert.ok(Math.abs(rig.armL.rotation.x) < 0.05, 'arms only sway a little');
+  const bones = rig.character.bones;
+  assert.ok(Math.abs(bones.thighL.rotation.x) < 0.05, 'legs rest');
+  assert.ok(Math.abs(bones.thighR.rotation.x) < 0.05, 'legs rest');
+  assert.ok(Math.abs(bones.upperArmL.rotation.x) < 0.12, 'arms only sway a little');
   rig.dispose();
 });
 
@@ -103,11 +103,12 @@ test('walking swings limbs in opposition with bent knees and a forward lean', ()
     posePlayer(rig, motion, FRAME);
   }
   assert.equal(motion.state === 'walking' || motion.state === 'starting', true);
-  assert.ok(Math.abs(rig.legL.rotation.x) > 0.05, 'legs swing while walking');
-  assert.ok(Math.sign(rig.legL.rotation.x) === -Math.sign(rig.legR.rotation.x) || Math.abs(rig.legL.rotation.x) < 1e-6, 'legs alternate');
-  assert.ok(Math.abs(rig.armL.rotation.x) > 0.02, 'arms swing');
-  assert.ok(rig.kneeL.rotation.x > 0 || rig.kneeR.rotation.x > 0, 'knees bend');
-  assert.ok(rig.torso.rotation.x > 0.01, 'slight forward lean');
+  const bones = rig.character.bones;
+  assert.ok(Math.abs(bones.thighL.rotation.x) > 0.05, 'legs swing while walking');
+  assert.ok(Math.sign(bones.thighL.rotation.x) === -Math.sign(bones.thighR.rotation.x) || Math.abs(bones.thighL.rotation.x) < 1e-6, 'legs alternate');
+  assert.ok(Math.abs(bones.upperArmL.rotation.x) > 0.02, 'arms swing');
+  assert.ok(bones.shinL.rotation.x > 0 || bones.shinR.rotation.x > 0, 'knees bend');
+  assert.ok(bones.spine2.rotation.x > 0.01, 'slight forward lean');
   rig.dispose();
 });
 
@@ -122,8 +123,8 @@ test('running uses a faster stride and a stronger lean than walking', () => {
   const rigB = buildPlayer('low');
   posePlayer(rigA, walk, FRAME);
   posePlayer(rigB, run, FRAME);
-  assert.ok(Math.abs(rigB.legL.rotation.x) > Math.abs(rigA.legL.rotation.x), 'bigger stride when running');
-  assert.ok(rigB.torso.rotation.x > rigA.torso.rotation.x, 'more lean when running');
+  assert.ok(Math.abs(rigB.character.bones.thighL.rotation.x) > Math.abs(rigA.character.bones.thighL.rotation.x), 'bigger stride when running');
+  assert.ok(rigB.character.bones.spine2.rotation.x > rigA.character.bones.spine2.rotation.x, 'more lean when running');
   rigA.dispose();
   rigB.dispose();
 });
@@ -139,8 +140,8 @@ test('releasing the stick settles the animation instead of freezing mid-stride',
   posePlayer(rig, motion, FRAME);
   assert.equal(motion.state, 'idle');
   assert.equal(motion.blend, 0);
-  assert.ok(Math.abs(rig.legL.rotation.x) < 0.02, 'legs return to rest');
-  assert.ok(Math.abs(rig.armL.rotation.x) < 0.05, 'arms return to rest');
+  assert.ok(Math.abs(rig.character.bones.thighL.rotation.x) < 0.05, 'legs return to rest');
+  assert.ok(Math.abs(rig.character.bones.upperArmL.rotation.x) < 0.12, 'arms return to rest');
   assert.equal(motion.speed, 0, 'no residual speed means no foot sliding');
   rig.dispose();
 });

@@ -98,9 +98,14 @@ test('the viewer builds the house, trees, grass and plots from the shared scale 
 });
 
 test('the player collision radius is 0.3 m and the model follows the proportions', () => {
-  const player = source('src/features/player.ts');
-  assert.match(player, /height:\s*1\.8/);
-  assert.match(player, /shoulderWidth:\s*0\.55/);
-  assert.match(player, /bodyDepth:\s*0\.35/);
+  // Batch 19: the authored proportions live in the character profile and the player rig derives its
+  // PLAYER_SPEC from them, so there is exactly one source of truth.
+  const character = source('src/features/character.ts');
+  assert.match(character, /height:\s*1\.8\b/);
+  assert.match(character, /shoulderWidth:\s*0\.55/);
+  assert.match(character, /bodyDepth:\s*0\.35/);
+  assert.match(character, /armLength:\s*0\.7\b/);
+  assert.match(character, /legLength:\s*0\.9\b/);
+  assert.match(source('src/features/player.ts'), /PLAYER_SPEC/);
   assert.match(source('src/features/controls.ts'), /PLAYER_RADIUS\s*=\s*0\.3/);
 });

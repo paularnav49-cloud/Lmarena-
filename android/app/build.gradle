@@ -8,8 +8,8 @@ android {
         applicationId 'com.habitisland.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 7
-        versionName '1.0.0-beta.11'
+        versionCode 8
+        versionName '1.0.0-beta.12'
         aaptOptions {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }

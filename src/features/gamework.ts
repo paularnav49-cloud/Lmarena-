@@ -102,6 +102,12 @@ interface GameWorkOptions {
   getState: () => AppState;
   apply: (fn: (state: AppState) => AppState) => void;
   onOpenChange?: (open: boolean) => void;
+  /**
+   * Batch 19 §5: play the work animation and call `onContact` on its contact frame. The claim is only
+   * applied when that callback runs, so the reward lands with the axe, not with the button. Returns a
+   * cancel that pays immediately (used when the drawer closes before the swing lands).
+   */
+  playWork?: (activityId: string, key: string, onContact: () => void, phase: 'begin' | 'claim') => (() => void) | undefined;
 }
 
 /** Wire the drawer, prompt and toasts inside an already-running 3D viewer. */
@@ -143,6 +149,7 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
     if (!drawer) return;
     drawer.dataset.open = open ? 'true' : 'false';
     drawer.setAttribute('aria-hidden', open ? 'false' : 'true');
+    if (!open) flushClaims();
     if (open) refresh();
     options.onOpenChange?.(open);
   };
@@ -156,11 +163,35 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
 
   const begin = (activityId: string, key: string, extra: WorkOptions = {}): void => {
     applyOutcome(beginActivity(options.getState(), activityId, key, extra));
+    // A beginning animation reads as intent even though it pays nothing yet.
+    options.playWork?.(activityId, key, () => {}, 'begin');
   };
 
+  // Batch 19 §5: claims in flight, each guarded so one swing can never pay twice.
+  const pendingClaims = new Map<number, () => void>();
+  let nextClaim = 1;
+  const settleClaim = (activityId: string, key: string, extra: WorkOptions): void => {
+    applyOutcome(claimActivity(options.getState(), activityId, key, extra));
+  };
   const claim = (activityId: string, key: string, extra: WorkOptions = {}): void => {
-    const result = claimActivity(options.getState(), activityId, key, extra);
-    applyOutcome(result);
+    if (!options.playWork) { settleClaim(activityId, key, extra); return; }
+    const id = nextClaim++;
+    let paid = false;
+    const pay = (): void => {
+      if (paid) return;
+      paid = true;
+      pendingClaims.delete(id);
+      settleClaim(activityId, key, extra);
+    };
+    pendingClaims.set(id, pay);
+    const cancel = options.playWork(activityId, key, pay, 'claim');
+    if (!cancel) { pay(); return; }
+    // Closing the drawer must not swallow a claim: flush pays it immediately.
+    pendingClaims.set(id, () => { cancel(); pay(); });
+  };
+  const flushClaims = (): void => {
+    for (const finish of [...pendingClaims.values()]) finish();
+    pendingClaims.clear();
   };
 
   /** One press: begin when available, claim when the interaction is ready. */

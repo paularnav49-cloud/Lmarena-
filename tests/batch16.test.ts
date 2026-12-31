@@ -175,57 +175,63 @@ test('the rebuilt character is 1.80 m tall, 0.55 m wide and stands exactly on th
   rig.dispose();
 });
 
-test('every joint overlaps its neighbours, so no pose can open a gap', () => {
+test('every joint is weighted and skinned, so no pose can open a gap', () => {
   const rig = buildPlayer('high');
   rig.root.updateMatrixWorld(true);
-  const box = (object: THREE.Object3D): THREE.Box3 => new THREE.Box3().setFromObject(object);
-  const overlaps = (a: THREE.Box3, b: THREE.Box3): boolean => a.intersectsBox(b);
-  const torso = box(rig.torso);
-  const head = box(rig.head);
-  assert.ok(overlaps(torso, head), 'neck bridges the torso and the head');
+  const geometry = rig.character.mesh.geometry;
+  const positions = geometry.getAttribute('position');
+  const skinIndex = geometry.getAttribute('skinIndex');
+  const skinWeight = geometry.getAttribute('skinWeight');
+  assert.ok(skinIndex && skinWeight, 'the merged body is skinned to the 22-bone skeleton');
+  assert.equal(skinIndex.count, positions.count, 'every vertex has bone indices');
+  assert.equal(skinWeight.count, positions.count, 'every vertex has weights');
 
-  // Upper arm meshes are children of the shoulder pivots.
-  for (const arm of [rig.armL, rig.armR]) {
-    const upper = arm.children.find(child => child instanceof THREE.Mesh) as THREE.Mesh;
-    const lower = (rig.armL === arm ? rig.elbowL : rig.elbowR).children.find(child => child instanceof THREE.Mesh) as THREE.Mesh;
-    assert.ok(overlaps(box(upper), torso), 'shoulder ball overlaps the chest');
-    assert.ok(overlaps(box(upper), box(lower)), 'elbow ball overlaps both arm segments');
-  }
-  for (const leg of [rig.legL, rig.legR]) {
-    const upper = leg.children.find(child => child instanceof THREE.Mesh) as THREE.Mesh;
-    const lower = (rig.legL === leg ? rig.kneeL : rig.kneeR).children.find(child => child instanceof THREE.Mesh) as THREE.Mesh;
-    assert.ok(overlaps(box(upper), torso), 'hip ball overlaps the pelvis');
-    assert.ok(overlaps(box(upper), box(lower)), 'knee ball overlaps both leg segments');
+  // Every vertex is fully weighted: no vertex can be left behind by the skeleton.
+  for (let i = 0; i < skinWeight.count; i += 1) {
+    const sum = skinWeight.getX(i) + skinWeight.getY(i) + skinWeight.getZ(i) + skinWeight.getW(i);
+    assert.ok(Math.abs(sum - 1) < 1e-4, `vertex ${i} weights sum to 1 (${sum})`);
   }
 
-  // And the connection survives an extreme pose from the animation.
+  // The mesh is continuous at every joint: each bone has geometry within one bone radius of it, so a
+  // posed joint cannot expose a seam. This is the skinning equivalent of the old overlapping balls.
+  const point = new THREE.Vector3();
+  for (const bone of rig.character.skeleton.bones) {
+    if (bone.name === 'root') continue;
+    const world = bone.getWorldPosition(new THREE.Vector3());
+    let near = 0;
+    for (let i = 0; i < positions.count; i += 1) {
+      point.fromBufferAttribute(positions, i);
+      if (point.distanceTo(world) < 0.14) near += 1;
+    }
+    assert.ok(near > 6, `${bone.name} is surrounded by body geometry (${near} vertices)`);
+  }
+
+  // And the connection survives an extreme pose: the rig still evaluates without NaNs.
   const motion = createMotion();
   stepMotion(motion, FRAME, { moving: true, magnitude: 1, speed: 3.4, airborne: true });
   for (let i = 0; i < 30; i += 1) stepMotion(motion, FRAME, { moving: true, magnitude: 1, speed: 3.4, turnRate: 1.2, airborne: true });
   posePlayer(rig, motion, FRAME);
   rig.root.updateMatrixWorld(true);
-  assert.ok(overlaps(box(rig.torso), box(rig.head)), 'still connected in the air pose');
-  for (const elbow of [rig.elbowL, rig.elbowR]) {
-    const lower = elbow.children.find(child => child instanceof THREE.Mesh) as THREE.Mesh;
-    assert.ok(box(lower).isEmpty() === false, 'forearm geometry exists');
+  for (const bone of rig.character.skeleton.bones) {
+    assert.ok(Number.isFinite(bone.position.x) && Number.isFinite(bone.quaternion.x), `${bone.name} pose is finite`);
   }
   rig.dispose();
 });
 
-test('the character keeps one shared satin material and merged limb meshes', () => {
+test('the character keeps one shared satin material on one skinned mesh', () => {
   const rig = buildPlayer('high');
-  let meshes = 0;
-  rig.root.traverse(object => {
-    if (object instanceof THREE.Mesh) {
-      meshes += 1;
-      assert.equal(object.material, rig.material, 'one material for the whole body');
-      assert.equal(object.geometry.attributes.position.count > 0, true, 'every mesh has geometry');
-    }
-  });
-  assert.ok(meshes >= 9 && meshes <= 12, `merged limbs keep the draw calls low (${meshes})`);
-  assert.equal(rig.material.color.getHexString(), '1e9bf5');
-  assert.ok(rig.material.roughness >= 0.55 && rig.material.roughness <= 0.65, 'satin, not plastic');
-  assert.ok(rig.material.sheen > 0, 'sheen gives the cyan a fabric-like highlight');
+  const mesh = rig.character.mesh;
+  assert.equal(mesh.isSkinnedMesh, true);
+  assert.equal(mesh.material, rig.material, 'one material for the whole body');
+  assert.equal((mesh.geometry.getAttribute('position') as THREE.BufferAttribute).count > 0, true, 'the mesh has geometry');
+  assert.equal(rig.material.vertexColors, true, 'the outfit is per-vertex colour');
+  assert.ok(rig.material.roughness >= 0.6 && rig.material.roughness <= 0.85, 'satin, not plastic');
+  assert.ok(rig.material.sheen > 0, 'sheen keeps the palette from looking plastic');
+  // Everything a skinned child of the body skeleton could be is part of the same skeleton.
+  const skinned: THREE.SkinnedMesh[] = [];
+  rig.character.body.traverse(object => { if (object instanceof THREE.SkinnedMesh) skinned.push(object); });
+  assert.equal(skinned.length, 1, 'exactly one skinned body mesh');
+  assert.equal(skinned[0].skeleton.bones.length, 22, 'driven by the 22-bone skeleton');
   rig.dispose();
 });
 

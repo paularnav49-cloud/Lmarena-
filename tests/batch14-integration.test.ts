@@ -87,18 +87,20 @@ test('the game still has a single island screen and habit tracking is untouched'
 });
 
 test('the character keeps its 3D rig, satin material and jump poses', () => {
+  // Batch 19 replaced the merged-primitive rig with one skinned character; the guarantees are stronger
+  // now: a real skeleton, analytic skin weights and a single satin material.
   const player = source('src/features/player.ts');
-  // Batch 16 §B: limbs are merged geometry with overlapping joint balls rather than loose capsule
-  // primitives, so the old helper names are gone but the connection guarantee is stronger.
-  assert.match(player, /mergeParts/);
-  assert.match(player, /SphereGeometry\(0\.075/, 'shoulder ball joins torso and arm');
-  assert.match(player, /airborne/);
-  assert.match(player, /landing/);
-  const roughness = Number(/roughness:\s*([\d.]+)/.exec(player)?.[1] ?? 1);
-  assert.ok(roughness > 0.4 && roughness < 0.7, `satin, not plastic (roughness ${roughness})`);
-  assert.match(player, /bumpMap:/, 'subtle surface texture');
-  assert.match(player, /clearcoat/);
-  assert.doesNotMatch(player, /metalness:\s*0?\.\d*[5-9]/, 'no chrome look');
+  const character = source('src/features/character.ts');
+  assert.match(player, /buildCharacter/, 'the player is the skinned character');
+  assert.match(character, /new THREE\.Skeleton\(/, 'a real skeleton drives the deformation');
+  assert.match(character, /skinWeightsFor/, 'weights are authored, not automatic');
+  assert.match(character, /airborne/);
+  assert.match(character, /landing/);
+  const roughness = Number(/roughness:\s*([\d.]+)/.exec(character)?.[1] ?? 1);
+  assert.ok(roughness > 0.6 && roughness < 0.85, `satin, not plastic (roughness ${roughness})`);
+  assert.match(character, /vertexColors: true/, 'the outfit lives in vertex colours');
+  assert.match(character, /sheen/, 'sheen gives the palette a fabric-like highlight');
+  assert.doesNotMatch(character, /metalness:\s*0?\.\d*[5-9]/, 'no chrome look');
 });
 
 test('performance guards are in place: instancing, one shadow cascade, no particle systems', () => {

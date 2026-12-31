@@ -93,12 +93,25 @@ const sphere = (radius: number, material: THREE.Material, widthSegments = 14, he
  * One pet, standing on y = 0 facing +Z. Same proportions as the Batch 17 model so the roaming motion,
  * the placement preview and the collision radius still line up.
  */
+export interface PetParts {
+  legs: { mesh: THREE.Mesh; back: number; side: number }[];
+  ears: THREE.Mesh[];
+  tail?: THREE.Mesh;
+  head?: THREE.Mesh;
+  body?: THREE.Mesh;
+  /** Species locomotion: rabbits hop, turtles waddle, the rest trot. */
+  gait: 'hop' | 'waddle' | 'trot';
+  clock: number;
+  stride: number;
+}
+
 export function buildPetModel(id: string, texSize = 256): THREE.Group {
   const materials = petMaterials(id, texSize);
   const group = new THREE.Group();
   group.name = `pet-${id}`;
   group.userData.petId = id;
 
+  const parts: PetParts = { legs: [], ears: [], gait: id === 'rabbit' ? 'hop' : id === 'turtle' ? 'waddle' : 'trot', clock: 0, stride: 0 };
   const body = sphere(0.29, materials.fur);
   body.scale.set(1, 0.8, 1.3);
   body.position.y = 0.37;
@@ -113,6 +126,8 @@ export function buildPetModel(id: string, texSize = 256): THREE.Group {
   const head = sphere(0.22, materials.fur);
   head.position.set(0, 0.63, 0.28);
   group.add(head);
+  parts.head = head;
+  parts.body = body;
 
   const muzzle = sphere(0.11, materials.muzzle, 10, 8);
   muzzle.scale.set(1, 0.8, 1.15);
@@ -136,6 +151,7 @@ export function buildPetModel(id: string, texSize = 256): THREE.Group {
     ear.position.set(side * 0.14, id === 'rabbit' ? 0.9 : 0.88, 0.27);
     ear.castShadow = true;
     group.add(ear);
+    parts.ears.push(ear);
     const inner = new THREE.Mesh(new THREE.ConeGeometry(id === 'rabbit' ? 0.045 : 0.035, id === 'rabbit' ? 0.24 : 0.1, 6), materials.inner);
     inner.position.set(side * 0.14, id === 'rabbit' ? 0.89 : 0.875, 0.3);
     group.add(inner);
@@ -144,13 +160,18 @@ export function buildPetModel(id: string, texSize = 256): THREE.Group {
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.24, 8), materials.fur);
       leg.position.set(side * 0.17, 0.13, back * 0.22);
       leg.castShadow = true;
+      // The pivot is the hip, so a rotation swings the whole leg instead of spinning it in place.
+      leg.geometry.translate(0, -0.12, 0);
+      leg.position.y = 0.24;
       group.add(leg);
+      parts.legs.push({ mesh: leg, back, side });
     }
   }
 
   const tail = sphere(0.09, materials.dark, 10, 8);
   tail.position.set(0, 0.42, -0.36);
   group.add(tail);
+  parts.tail = tail;
 
   if (id === 'turtle' && materials.shell) {
     const shell = sphere(0.3, materials.shell, 16, 12);
@@ -173,7 +194,56 @@ export function buildPetModel(id: string, texSize = 256): THREE.Group {
     }
   }
 
+  group.userData.petParts = parts;
   return group;
+}
+
+/**
+ * Batch 19 §7: species-specific locomotion. Legs swing in a gait pattern, the body bobs with the
+ * stride, the head counter-bobs and the tail and ears carry secondary motion. `speed` comes from the
+ * actual world movement of the pet, so the stride tempo matches the distance travelled and the paws
+ * do not slide.
+ */
+export function animatePetModel(group: THREE.Group, dt: number, speed: number, airborne = 0): void {
+  const parts = group.userData.petParts as PetParts | undefined;
+  if (!parts) return;
+  parts.clock += dt;
+  const moving = speed > 0.05;
+  // Stride frequency is proportional to speed: no constant-tempo march while gliding along.
+  parts.stride += moving ? speed * dt * 4.2 : 0;
+  const phase = parts.stride;
+  const swing = moving ? Math.min(1, speed / 1.6) : 0;
+  const bob = Math.sin(phase * 2) * 0.018 * swing + Math.abs(airborne) * 0.05;
+  if (parts.body) parts.body.position.y = 0.37 + bob;
+  if (parts.head) {
+    parts.head.position.y = 0.63 + bob * 0.7;
+    parts.head.rotation.x = Math.sin(phase * 2 + 0.6) * 0.05 * swing + Math.sin(parts.clock * 0.9) * 0.02;
+  }
+  for (const leg of parts.legs) {
+    const offset = leg.back * Math.PI + (leg.side > 0 ? 0 : Math.PI);
+    if (parts.gait === 'hop') {
+      // Both hind legs push together; front legs reach together. A rabbit never trots.
+      const hop = Math.sin(phase * 2);
+      leg.mesh.rotation.x = (leg.back > 0 ? hop : -hop * 0.6) * 0.5 * swing;
+    } else if (parts.gait === 'waddle') {
+      leg.mesh.rotation.x = Math.sin(phase + offset) * 0.24 * swing;
+      leg.mesh.rotation.z = Math.sin(phase + offset) * 0.06 * swing * Math.sign(leg.side);
+    } else {
+      leg.mesh.rotation.x = Math.sin(phase + offset) * 0.55 * swing;
+    }
+    leg.mesh.rotation.z *= 0.9;
+  }
+  if (parts.tail) {
+    parts.tail.position.y = 0.42 + Math.sin(phase * 2 - 0.5) * 0.012 * swing;
+    // Dogs and foxes wag fast, cats swish slowly, dragons lash.
+    const rate = parts.gait === 'waddle' ? 1.2 : 4.2;
+    parts.tail.rotation.y = Math.sin(parts.clock * rate) * (0.28 + swing * 0.22);
+    parts.tail.rotation.x = -0.15 + Math.sin(parts.clock * rate * 0.6) * 0.12;
+  }
+  for (let i = 0; i < parts.ears.length; i += 1) {
+    const ear = parts.ears[i];
+    ear.rotation.z = (i === 0 ? -1 : 1) * (0.04 + Math.sin(parts.clock * 1.7 + i) * 0.05) + Math.sin(phase * 2) * 0.05 * swing;
+  }
 }
 
 export function disposePetMaterials(): void {

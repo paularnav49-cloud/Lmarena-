@@ -14,6 +14,8 @@ import { createDaylight, configureRenderer, createEnvironment, skyColorFor, FOG_
 import { loadQuality, profileFor, saveQuality, nextQuality, type QualityProfile } from './quality';
 import { movementVector, turnToward, wrapAngle, PLAYER_RADIUS } from './controls';
 import { buildPlayer, createMotion, stepMotion, posePlayer, alignToGround, PLAYER_SPEC } from './player';
+import { createWorkQueue, type PendingClaim } from './workEvents';
+import { activityById } from '../data/activities';
 import { foamTexture, normalTexture, surfaceMaterial, texture, TEXTURE_SIZE, disposeTextures, waterNormalTexture } from './textures';
 import { createCaustics } from './caustics';
 import { applyWind, tickWind, WIND_PRESETS } from './wind';
@@ -29,11 +31,11 @@ import { purchaseIsland } from '../data/islands';
 import { selectIsland } from '../data/islands';
 import { petById, petPlacementError, placePetAt } from '../data/living';
 import { islandPlan, islandPaths, type IslandPlan } from '../data/islandplan';
-import { buildNpc, buildShop, buildWorkArea, paletteFor, type BuildingMaterials, type NpcRig } from './buildings';
+import { buildNpc, buildShop, buildWorkArea, paletteFor, type BuildingMaterials, type NpcRig, type Seat } from './buildings';
 import { buildToolModel, disposeProp, propMaterials } from './toolmodels';
 import { createPetMotion, stepPet, type PetMotion } from '../data/pets';
 import { nodeWorldPosition } from '../data/nodelayout';
-import { buildPetModel, disposePetMaterials } from './pets3d';
+import { animatePetModel, buildPetModel, disposePetMaterials } from './pets3d';
 import { buildDecorModel, decorMaterials, disposeDecorMaterials } from './decor';
 
 let cleanup: (()=>void)|undefined;
@@ -303,6 +305,8 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    workGroups.push(object);
  }
  const npcs:NpcRig[]=[keeperNpc,guideNpc];
+ // Batch 19 §6: the bench beside the shop front is a real seat.
+ const seats:Seat[]=[shop.bench];
 
  // Worn paths: centre -> shop, centre -> guide, centre -> every bridge mouth.
  const pathMaterial=new THREE.MeshStandardMaterial({color:theme==='snow'?0xcfd9df:theme==='desert'?0xd9b982:theme==='volcanic'?0x4d423c:0xb59a6d,roughness:.95,transparent:true,opacity:.92,polygonOffset:true,polygonOffsetFactor:-2});
@@ -564,7 +568,31 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  // Batch 13: no precipitation, seasonal drift or starfield geometry is built.
  // Batch 13: rounded cyan humanoid, 1.80 m tall, posed by the procedural animation rig.
  const rig=buildPlayer(quality);const player=rig.root;scene.add(player);
+ // Batch 19 §2: foot IK samples the real terrain, so feet sit on slopes, not on the average height.
+ rig.setGroundSampler((sx,sz)=>groundAt(gameState,sx,sz).y);
  const motionState=createMotion();
+ // Sitting state: the body settles onto a seat, the controls resume on the first input.
+ let seat:Seat|undefined,seatDwell=0,sitOffset=0;
+ // Batch 19 §5: work animations pay the claim at their contact marker, once.
+ const workQueue=createWorkQueue();
+ const claimCallbacks=new Map<number,()=>void>();
+ const payClaim=(token:number)=>{const cb=claimCallbacks.get(token);if(!cb)return;claimCallbacks.delete(token);workQueue.remove(token);cb()};
+ let workLoopUntil=0,workLoopClip:null|PendingClaim['clip']=null;
+ const playWork=(activityId:string,_key:string,onContact:()=>void,phase:'begin'|'claim'='claim')=>{
+   const claim:PendingClaim=workQueue.push(activityId,_key,performance.now());
+   claimCallbacks.set(claim.token,onContact);
+   rig.playClip(claim.clip);
+   if(phase==='begin'){
+     // A timed activity (a 4 s chop) repeats its single swing for as long as the interaction runs.
+     const definition=activityById(activityId);
+     workLoopClip=claim.clip;
+     workLoopUntil=performance.now()+Math.max(600,(definition?.seconds??1)*1000);
+   } else {
+     workLoopUntil=0;
+     workLoopClip=null;
+   }
+   return ()=>{if(claimCallbacks.has(claim.token))payClaim(claim.token)};
+ };
  let vertical:Vertical=createVertical();
  const contact=new THREE.Mesh(new THREE.CircleGeometry(PLAYER_SPEC.radius*1.15,20),new THREE.MeshBasicMaterial({color:0x11240d,transparent:true,opacity:.34,depthWrite:false}));contact.rotation.x=-Math.PI/2;scene.add(contact);const placementGhost=new THREE.Mesh(new THREE.CylinderGeometry(.38,.38,.05,20),new THREE.MeshBasicMaterial({color:0x35e58a,transparent:true,opacity:.66,depthWrite:false}));placementGhost.visible=false;scene.add(placementGhost);let placementIsValid=false,previewTile={x:0,y:0};const petSpot={x:0,y:0,valid:false};
 
@@ -629,7 +657,7 @@ addPlacement(newPlacement);placementGhost.visible=false;selected=undefined;rende
  const unbindJump=jumpButton?bindJumpButton(jumpButton,stamp=>{vertical=pressJump(vertical,stamp)}):()=>{};
  // Batch 12: the work drawer, proximity prompt and toasts live inside this same landscape viewer.
  let workApi:GameWorkApi|undefined;
- const workBridge=()=>{const api=wireGameWork(root,{getState:()=>gameState,apply:fn=>{mutate(fn);void 0},onOpenChange:open=>{interaction=open?'work':undefined;root.classList.toggle('is-working',open);}});workApi=api;return api;};
+ const workBridge=()=>{const api=wireGameWork(root,{getState:()=>gameState,apply:fn=>{mutate(fn);void 0},playWork,onOpenChange:open=>{interaction=open?'work':undefined;root.classList.toggle('is-working',open);}});workApi=api;return api;};
  const workApiRef:GameWorkApi={player:(px,pz)=>{workApi?.player(px,pz)},interact:key=>{workApi?.interact(key)},open:()=>workApi?.open(),openBag:()=>workApi?.openBag(),close:()=>workApi?.close(),isOpen:()=>workApi?.isOpen()??false,destroy:()=>{workApi?.destroy();workApi=undefined}};
  workBridge();
 
@@ -646,16 +674,34 @@ addPlacement(newPlacement);placementGhost.visible=false;selected=undefined;rende
    const arrived=enteredIsland(gameState,x,z);if(arrived)switchIsland(arrived);
    const lockedHere=barrierAt(gameState,x,z);if(lockedHere)openLockedDialog(lockedHere);else armedBarrier=undefined}if(!Number.isFinite(x)||!Number.isFinite(z)){x=0;z=0}let ground=groundAt(gameState,x,z);if(!ground.walkable&&ground.blocked!=='locked'){const away=Math.hypot(x,z)||1;const pull=Math.max(0,away-0.9)/away;x*=pull;z*=pull;ground=groundAt(gameState,x,z)}
  const groundY=ground.y;if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(groundY)){x=0;z=0;vertical=createVertical()}
- const stepped=stepVertical(vertical,performance.now(),dt,groundY);vertical=stepped.vertical;const jumpState=vertical.jump;const playerY=vertical.y;stepMotion(motionState,dt,{moving,magnitude,speed,turnRate,airborne:jumpState.airborne});posePlayer(rig,motionState,dt);
+ const stepped=stepVertical(vertical,performance.now(),dt,groundY);vertical=stepped.vertical;const jumpState=vertical.jump;const playerY=vertical.y;
+ // Batch 19 §6: sitting. Standing still beside a seat settles the body onto it; any move input stands up.
+ if(!jumpState.airborne&&!interaction){
+   if(!seat){const near=seats.find(s=>Math.hypot(s.x-x,s.z-z)<0.85);if(near&&!moving)seatDwell+=dt;else seatDwell=0;if(near&&seatDwell>0.4){seat=near;x=near.x;z=near.z;yaw=near.yaw}}
+   else if(moving||Math.hypot(stickX,stickY)>.08)seat=undefined;
+ }
+ if(!seat)seatDwell=0;
+ motionState.sitting=seat!==undefined;
+ stepMotion(motionState,dt,{moving:!seat&&moving,magnitude,speed,turnRate,airborne:jumpState.airborne,sitting:motionState.sitting});
+ const seatSurface=seat?groundAt(gameState,seat.x,seat.z).y+seat.height:0;
+ const seatDropTarget=seat?seatSurface-rig.profile.legLength+0.02:0;
+ sitOffset+=(seatDropTarget-sitOffset)*(1-Math.exp(-(seat?9:7)*dt));
+ posePlayer(rig,motionState,dt);
+ // Batch 19 §5: contact markers pay work claims; any claim whose marker never arrived is paid by
+ // the queue's fallback timer, so a dropped frame cannot lose a reward.
+ for(const event of rig.animator.events){for(const token of [...claimCallbacks.keys()]){if(workQueue.resolve(token,event.name))payClaim(token)}}
+ for(const claim of workQueue.expired(now))payClaim(claim.token);
  const fwdX=Math.sin(yaw),fwdZ=Math.cos(yaw),sideX=Math.cos(yaw),sideZ=-Math.sin(yaw);
  const slopeAhead=groundAt(gameState,x+fwdX*.35,z+fwdZ*.35).y,slopeBehind=groundAt(gameState,x-fwdX*.35,z-fwdZ*.35).y;
  const slopeRight=groundAt(gameState,x+sideX*.35,z+sideZ*.35).y,slopeLeft=groundAt(gameState,x-sideX*.35,z-sideZ*.35).y;
- player.position.x=x;player.position.z=z;player.rotation.y=yaw;alignToGround(rig,playerY,-Math.atan2(slopeAhead-slopeBehind,.7),Math.atan2(slopeRight-slopeLeft,.7),dt);
+ player.position.x=x;player.position.z=z;player.rotation.y=yaw;alignToGround(rig,playerY,-Math.atan2(slopeAhead-slopeBehind,.7),Math.atan2(slopeRight-slopeLeft,.7),dt,seat?sitOffset:0);
  const airHeight=Math.max(0,jumpState.height);contact.position.set(x,groundY+.015,z);contact.scale.setScalar(Math.max(.55,1-airHeight*.32));(contact.material as THREE.MeshBasicMaterial).opacity=Math.max(.12,.34-airHeight*.16);
  daylight.sun.position.set(x+SUN_DIRECTION.x*60,groundY+SUN_DIRECTION.y*60,z+SUN_DIRECTION.z*60);
  daylight.sun.target.position.set(x,groundY,z);daylight.sun.target.updateMatrixWorld();if(selectedPet){const gx=x+Math.sin(yaw)*1.3,gz=z+Math.cos(yaw)*1.3;petSpot.x=Math.max(0,Math.min(7,Math.round(gx/1.25+3.5)));petSpot.y=Math.max(0,Math.min(7,Math.round(gz/1.25+3.5)));petSpot.valid=Math.abs(gx)<4.35&&Math.abs(gz)<4.35&&!petPlacementError(gameState,selectedPet,petSpot.x,petSpot.y);placementGhost.visible=true;placementGhost.position.set(gx,groundY+.04,gz);(placementGhost.material as THREE.MeshBasicMaterial).color.setHex(petSpot.valid?0x32e98b:0xff3d52);const petControls=root.querySelector<HTMLElement>('.game-pet-controls');petControls?.classList.toggle('invalid',!petSpot.valid);const petConfirm=petControls?.querySelector<HTMLButtonElement>('[data-game-action=pet-confirm]');if(petConfirm)petConfirm.disabled=!petSpot.valid}else if(selected){const gx=x+Math.sin(yaw)*1.3,gz=z+Math.cos(yaw)*1.3,gr=Math.hypot(gx,gz),ga=Math.atan2(gz,gx),gy=.23+.88*Math.pow(Math.max(0,1-Math.min(11.8,gr)/11.8),1.45)+.16*Math.sin(Math.min(11.8,gr)*1.35+Math.sin(ga*2)*.6)*Math.pow(Math.min(11.8,gr)/11.8,1.2);previewTile={x:Math.max(0,Math.min(7,Math.round(gx/1.25+3.5))),y:Math.max(0,Math.min(7,Math.round(gz/1.25+3.5)))};placementIsValid=Math.abs(gx)<4.35&&Math.abs(gz)<4.35&&!reservedTile(previewTile.x,previewTile.y,gameState.islands.activeId)&&!(gameState.islands.layouts[gameState.islands.activeId]??[]).some(p=>p.x===previewTile.x&&p.y===previewTile.y);placementGhost.visible=true;placementGhost.position.set(gx,gy+.035,gz);(placementGhost.material as THREE.MeshBasicMaterial).color.setHex(placementIsValid?0x32e98b:0xff3d52);const pc=root.querySelector<HTMLElement>('.game-place-controls');pc?.classList.toggle('invalid',!placementIsValid);const label=pc?.querySelector<HTMLElement>('.game-placement-status');if(label)label.textContent=placementIsValid?'Valid spot':'Blocked spot';const placeButton=pc?.querySelector<HTMLButtonElement>('[data-game-action=place]');if(placeButton)placeButton.disabled=!placementIsValid}else if(!selectedPet)placementGhost.visible=false; // No precipitation or leaf animation exists in a permanent daytime world.
 if(now-promptStamp>180){promptStamp=now;workApiRef.player(x,z)}
- for(const npc of npcs){stepMotion(npc.motion,dt,{moving:false,magnitude:0,speed:0});posePlayer(npc.rig,npc.motion,dt);}
+ // A timed activity keeps swinging until its timer elapses, so the body matches the work.
+ if(workLoopClip&&now<workLoopUntil&&!rig.animator.clip)rig.playClip(workLoopClip);
+ for(const npc of npcs)npc.step(dt,x,z,now/1000);
  // Pets roam inside a safe ring around the player, stop at buildings and never leave the island.
  const petCanStand=(px:number,pz:number)=>walkableAt(gameState,px,pz).ok&&!solids.some(o=>Math.hypot(px-o.x,pz-o.z)<o.r+0.34);
  for(const [petId,petGroup] of petGroups){
@@ -663,9 +709,16 @@ if(now-promptStamp>180){promptStamp=now;workApiRef.player(x,z)}
    if(!motion){motion=createPetMotion(petGroup.position.x,petGroup.position.z,petId.length*7+1,now);petMotions.set(petId,motion)}
    motion=stepPet(motion,{x,z},dt,now,petCanStand,petId.length*7+1);
    petMotions.set(petId,motion);
-   const hop=motion.mode==='follow'?Math.abs(Math.sin(now/150))*0.06:Math.abs(Math.sin(now/620+motion.phase))*0.015;
-   petGroup.position.set(motion.x,surfaceAtPoint(motion.x,motion.z)+hop,motion.z);
+   // Batch 19 §7: the gait is driven by the distance the pet actually travelled this frame, so the
+   // paws match the ground and the pet never glides with a fixed hopping tempo.
+   const prev=petGroup.userData.lastSpot as {x:number,z:number}|undefined;
+   const travelled=prev?Math.hypot(motion.x-prev.x,motion.z-prev.z):0;
+   const petSpeed=dt>0?travelled/dt:0;
+   petGroup.userData.lastSpot={x:motion.x,z:motion.z};
+   const gaitLift=motion.mode==='follow'?Math.max(0,Math.sin(motion.phase))*0.02:0;
+   petGroup.position.set(motion.x,surfaceAtPoint(motion.x,motion.z)+gaitLift,motion.z);
    petGroup.rotation.y=motion.heading+Math.PI;
+   animatePetModel(petGroup,dt,petSpeed,gaitLift);
  }
  ocean.update(now/1000);caustics.update(now/1000);sky.update(now/1000);const target=new THREE.Vector3(x,playerY+1.5,z);const horiz=camDist*Math.cos(camPitch);const cp=new THREE.Vector3(x-Math.sin(camYaw)*horiz,playerY+1.5+camDist*Math.sin(camPitch),z-Math.cos(camYaw)*horiz);const edge=Math.hypot(cp.x,cp.z);if(edge>60){cp.x*=60/edge;cp.z*=60/edge}const camGround=groundAt(gameState,cp.x,cp.z).y;cp.y=Math.max(cp.y,camGround+.6);const camDirection=cp.clone().sub(target).normalize();raycaster.set(target,camDirection);raycaster.far=camDist;const cameraHit=raycaster.intersectObjects([...placementGroups.values(),...cameraBlockers],true)[0];if(cameraHit){cp.copy(cameraHit.point).addScaledVector(camDirection,-.5);cp.y=Math.max(cp.y,camGround+.55)}camera.position.lerp(cp,1-Math.pow(.001,dt));camera.lookAt(target);renderer.render(scene,camera);
   // Batch 13 section 10: if the device cannot hold the frame budget, lower the render resolution instead of stuttering.
@@ -673,6 +726,6 @@ if(now-promptStamp>180){promptStamp=now;workApiRef.player(x,z)}
   if(slowFrames>90&&pixelScale>.7){pixelScale=Math.max(.7,pixelScale-.1);slowFrames=0;renderer.setPixelRatio(Math.min(devicePixelRatio||1,profile.pixelRatioCap)*pixelScale)}
   else if(fastFrames>240&&pixelScale<1){pixelScale=Math.min(1,pixelScale+.05);fastFrames=0;renderer.setPixelRatio(Math.min(devicePixelRatio||1,profile.pixelRatioCap)*pixelScale)}if(Math.floor(now/500)!==Math.floor((now-dt*1000)/500)){try{localStorage.setItem(savedKey(state.islands.activeId),JSON.stringify({x,z,yaw,camYaw,camPitch}))}catch{}}};frame=requestAnimationFrame(loop);
  const visibility=()=>{if(document.hidden)cancelAnimationFrame(frame);else frame=requestAnimationFrame(loop)};document.addEventListener('visibilitychange',visibility);const exitTap=hud.querySelector('[data-game-action="exit"]');void exitTap;
- cleanup=()=>{clearTimeout(tutorialTimer);workApiRef.destroy();unbindJump();for(const npc of npcs)npc.dispose();disposeProp(heldTool);disposeFoliage();disposePetMaterials();disposeDecorMaterials();sky.dispose();ocean.dispose();caustics.dispose();cancelAnimationFrame(frame);ro.disconnect();document.removeEventListener('visibilitychange',visibility);rig.dispose();environment?.dispose();environment=undefined;daylight.dispose();renderer.dispose();scene.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.Points){o.geometry.dispose();const m=o.material;if(Array.isArray(m))m.forEach(x=>x.dispose());else m.dispose()}});disposeTextures();try{localStorage.setItem(savedKey(state.islands.activeId),JSON.stringify({x,z,yaw,camYaw,camPitch}))}catch{};hud.removeEventListener('click',action);inv.replaceChildren();};
+ cleanup=()=>{for(const token of [...claimCallbacks.keys()])payClaim(token);workQueue.clear();clearTimeout(tutorialTimer);workApiRef.destroy();unbindJump();for(const npc of npcs)npc.dispose();disposeProp(heldTool);disposeFoliage();disposePetMaterials();disposeDecorMaterials();sky.dispose();ocean.dispose();caustics.dispose();cancelAnimationFrame(frame);ro.disconnect();document.removeEventListener('visibilitychange',visibility);rig.dispose();environment?.dispose();environment=undefined;daylight.dispose();renderer.dispose();scene.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.Points){o.geometry.dispose();const m=o.material;if(Array.isArray(m))m.forEach(x=>x.dispose());else m.dispose()}});disposeTextures();try{localStorage.setItem(savedKey(state.islands.activeId),JSON.stringify({x,z,yaw,camYaw,camPitch}))}catch{};hud.removeEventListener('click',action);inv.replaceChildren();};
  return { scene, renderer, player, stop: stopGame3d };
 }

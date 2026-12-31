@@ -168,15 +168,28 @@ test('each island work area is built for its own profession', () => {
 });
 
 test('the shopkeeper and guide are full humanoids with hats and a place to stand', () => {
+  const heights: number[] = [];
   for (const kind of ['guide', 'keeper'] as const) {
     const npc = buildNpc(kind, 'forest', 'low', 2);
     const bounds = new THREE.Box3().setFromObject(npc.group);
-    assert.ok(bounds.max.y - bounds.min.y > 1.7, 'a humanoid, not a sign');
-    let meshes = 0;
-    npc.group.traverse(object => { if (object instanceof THREE.Mesh) meshes += 1; });
-    assert.ok(meshes >= 10, 'the NPC carries the full rig plus a hat and an apron');
+    heights.push(bounds.max.y - bounds.min.y);
+    assert.ok(bounds.max.y - bounds.min.y > 1.6, 'a humanoid, not a sign');
+    // Batch 19: the NPC is the same skinned character system as the player, dressed with props.
+    assert.equal(npc.rig.character.mesh.isSkinnedMesh, true, 'skinned humanoid');
+    assert.equal(npc.rig.character.skeleton.bones.length, 22, 'the shared 22-bone skeleton');
+    const names = new Set<string>();
+    npc.group.traverse(object => { if (object.name) names.add(object.name); });
+    if (kind === 'guide') {
+      assert.ok(names.has('hat-brim') && names.has('hat-crown'), 'the guide wears a wide hat');
+      assert.ok(names.has('staff'), 'the guide carries a staff in the hand');
+    } else {
+      assert.ok(names.has('cap-band'), 'the keeper wears a flat cap');
+      assert.ok(names.has('apron'), 'the keeper wears an apron');
+    }
     npc.dispose();
   }
+  // Batch 19 §7: recognisably different silhouettes, not one person in two outfits.
+  assert.ok(heights[0] - heights[1] > 0.08, `distinct statures (${heights.map(h => h.toFixed(2)).join(' vs ')})`);
 });
 
 test('walking up to a shop or a guide offers the interaction; the prompt names both', () => {
@@ -324,7 +337,8 @@ test('the bag is categorised into tools, resources, items and companions', () =>
 test('the equipped tool is the one attached to the player’s hand', () => {
   const rig = buildPlayer('low');
   assert.ok(rig.handR instanceof THREE.Object3D, 'the rig exposes a hand anchor');
-  assert.equal(rig.handR.parent, rig.elbowR, 'the anchor hangs off the forearm');
+  // Batch 19: the anchor is parented to the hand bone, so a tool follows every skinned finger curl.
+  assert.equal(rig.handR.parent, rig.character.bones.handR, 'the anchor hangs off the hand bone');
   const model = buildToolModel('axe', 1, propMaterials(256));
   rig.handR.add(model);
   const bounds = new THREE.Box3().setFromObject(model);

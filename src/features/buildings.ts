@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { IslandPlan, WorkAreaKind } from '../data/islandplan';
-import { buildPlayer, createMotion, type Motion, type PlayerRig } from './player';
+import { buildPlayer, createMotion, posePlayer, stepMotion, type Motion, type PlayerRig } from './player';
+import { PLAYER_PROFILE_BASE, type CharacterProfile } from './character';
 import type { Quality } from './quality';
 import { buildMerchandise, buildToolModel, merchandiseFor, type PropMaterials } from './toolmodels';
 
@@ -83,12 +84,23 @@ const addBox = (group: THREE.Group, width: number, height: number, depth: number
   return mesh;
 };
 
+export interface Seat {
+  x: number;
+  z: number;
+  /** Yaw the sitter faces. */
+  yaw: number;
+  /** Seat height, i.e. where the hips rest. */
+  height: number;
+}
+
 export interface ShopBuilding {
   group: THREE.Group;
   /** Local position of the keeper, so the caller can animate and aim them. */
   keeperSpot: THREE.Vector3;
   /** Counter height, used to place the keeper's hands and the shop sign. */
   counterHeight: number;
+  /** Batch 19 §6: a bench beside the shop front the player can actually sit on. */
+  bench: Seat;
 }
 
 /**
@@ -188,10 +200,34 @@ export function buildShop(plan: IslandPlan, materials: BuildingMaterials, qualit
     group.add(lantern);
   }
 
+  // Batch 19 §6: a bench to the side of the shop front. It faces the counter, so a seated player keeps
+  // the shop in view. The seat is a real object (plank, two legs, a back rest), not a marker.
+  const benchX = -(halfW + 0.75);
+  const benchY = 0.46;
+  const seatPlank = addBox(group, 1.5, 0.09, 0.46, benchY, materials.timber, benchX, halfD + 0.15);
+  seatPlank.receiveShadow = true;
+  for (const sx of [-0.55, 0.55]) {
+    addBox(group, 0.1, benchY, 0.38, benchY / 2, materials.timber, benchX + sx, halfD + 0.15);
+    addBox(group, 0.09, 0.52, 0.09, benchY + 0.2, materials.timber, benchX + sx, halfD - 0.02);
+  }
+  addBox(group, 1.5, 0.09, 0.1, benchY + 0.44, materials.timber, benchX, halfD - 0.02);
+
   group.position.set(plan.shop.x, 0, plan.shop.z);
   group.rotation.y = plan.shop.yaw;
   const keeperSpot = new THREE.Vector3(0, plinth, -halfD + 1.15);
-  return { group, keeperSpot, counterHeight: counterHeight + plinth };
+  // The bench is authored in shop space, so rotate its world position by the shop yaw.
+  const localSeatX = benchX;
+  const localSeatZ = halfD + 0.15;
+  const cos = Math.cos(plan.shop.yaw);
+  const sin = Math.sin(plan.shop.yaw);
+  const bench: Seat = {
+    x: plan.shop.x + localSeatX * cos + localSeatZ * sin,
+    z: plan.shop.z - localSeatX * sin + localSeatZ * cos,
+    // Face the counter: the bench looks toward +Z in shop space, which is the shop's own yaw.
+    yaw: plan.shop.yaw,
+    height: benchY + 0.045
+  };
+  return { group, keeperSpot, counterHeight: counterHeight + plinth, bench };
 }
 
 export interface WorkArea { group: THREE.Group; }
@@ -319,53 +355,214 @@ export interface NpcRig {
   group: THREE.Group;
   rig: PlayerRig;
   motion: Motion;
-  /** Recolour the clothes without touching the player's shared material. */
+  kind: 'guide' | 'keeper';
+  /** Seconds until this NPC may greet the player again. */
+  greetCooldown: number;
+  /**
+   * Batch 19 §7: distance based update. NPCs far from the player are skipped entirely; near ones
+   * breathe, sway, look at the player and greet them with a wave.
+   */
+  step(dt: number, playerX: number, playerZ: number, seconds: number): void;
   dispose(): void;
 }
 
 /**
- * A guide or a shopkeeper. It reuses the player's humanoid rig (so NPCs match the character exactly),
- * then adds a hat, an apron and a tinted outfit. It breathes through the same idle motion the player
- * uses, which costs no extra code and no extra state.
+ * Batch 19 §1 and §7: the guide and the shopkeeper are built from two different character profiles, so
+ * their silhouettes differ before you see a single prop — the guide is tall, narrow shouldered and
+ * slightly stooped with a long coat, the keeper is shorter, broad, deep chested and round waisted. Both
+ * share the skeleton, the skinning and the animation code with the player; only proportions, colours
+ * and hand props differ.
+ */
+const NPC_PROFILES: Record<'guide' | 'keeper', CharacterProfile> = {
+  guide: {
+    ...PLAYER_PROFILE_BASE,
+    height: 1.82,
+    shoulderWidth: 0.47,
+    bodyDepth: 0.3,
+    armLength: 0.72,
+    legLength: 0.93,
+    build: 0.84,
+    waist: 1.08,
+    stoop: 0.16,
+    headScale: 0.96,
+    quality: 'medium',
+    colours: {
+      skin: 0x9a6a48,
+      shirt: 0x3f8f6d,
+      trousers: 0x2e3d35,
+      boots: 0x3a2c22,
+      belt: 0x8a6a44,
+      cloth: 0xd8c07a
+    }
+  },
+  keeper: {
+    ...PLAYER_PROFILE_BASE,
+    height: 1.69,
+    shoulderWidth: 0.64,
+    bodyDepth: 0.43,
+    armLength: 0.63,
+    legLength: 0.82,
+    build: 1.24,
+    waist: 1.19,
+    stoop: 0.03,
+    headScale: 1.07,
+    quality: 'medium',
+    colours: {
+      skin: 0x8a5a3c,
+      shirt: 0xb4783f,
+      trousers: 0x4a3626,
+      boots: 0x2e2119,
+      belt: 0x5d4a36,
+      cloth: 0xc9a978
+    }
+  }
+};
+
+export const NPC_ACCESSORY_NAMES = ['hat-brim', 'hat-crown', 'apron', 'strap', 'staff', 'cuff-l', 'cuff-r', 'cap-band'] as const;
+
+/**
+ * A guide or a shopkeeper. Built from the shared skinned character, then dressed with hand made props
+ * that are parented to bones, so a hat stays on the head and a staff stays in the palm through every
+ * animation.
  */
 export function buildNpc(kind: 'guide' | 'keeper', theme: string, quality: Quality, seed = 1): NpcRig {
   const palette = paletteFor(theme);
-  const rig = buildPlayer(quality);
-  rig.material.color.setHex(kind === 'guide' ? 0x3f8f6d : 0xb4783f);
-  rig.material.roughness = 0.72;
-  rig.material.clearcoat = 0.05;
-  rig.material.sheen = 0.2;
+  const profile = NPC_PROFILES[kind];
+  const rig = buildPlayer(quality, profile);
+  // Vertex colours carry the outfit; the material stays neutral so the skin is not tinted too.
+  rig.material.color.setHex(0xffffff);
+  rig.material.roughness = 0.74;
+  rig.material.clearcoat = 0.04;
+  rig.material.sheen = 0.24;
 
-  const clothes = kind === 'guide' ? palette.clothAccent : palette.timber;
-  const apronMaterial = new THREE.MeshStandardMaterial({ color: clothes, roughness: 0.9 });
-  const hatMaterial = new THREE.MeshStandardMaterial({ color: kind === 'guide' ? 0xd8c07a : 0x5d4a36, roughness: 0.85 });
+  const clothMaterial = new THREE.MeshStandardMaterial({ color: kind === 'guide' ? palette.clothAccent : palette.timber, roughness: 0.9 });
+  const trimMaterial = new THREE.MeshStandardMaterial({ color: kind === 'guide' ? 0x6f5a34 : 0x3d2c1f, roughness: 0.85 });
+  const hatMaterial = new THREE.MeshStandardMaterial({ color: kind === 'guide' ? 0xd8c07a : 0x4b3826, roughness: 0.86 });
+  const staffMaterial = new THREE.MeshStandardMaterial({ color: 0x6b4c2f, roughness: 0.82 });
 
-  // Apron panel across the chest.
-  const apron = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.5, 0.04), apronMaterial);
-  apron.position.set(0, 1.18, -0.19);
-  apron.castShadow = true;
-  rig.body.add(apron);
+  const bones = rig.character.bones;
+  const accessories: THREE.Mesh[] = [];
 
-  // A hat that reads from a distance: brim plus crown.
-  const hat = new THREE.Group();
-  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.25, 0.025, 14), hatMaterial);
-  const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.15, 0.14, 12), hatMaterial);
-  crown.position.y = 0.08;
-  hat.add(brim, crown);
-  hat.position.set(0, 0.26, 0);
-  hat.rotation.y = seed * 0.4;
-  rig.head.add(hat);
+  if (kind === 'guide') {
+    // Wide brimmed traveller's hat. Reads at silhouette distance.
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.31, 0.025, 18), hatMaterial);
+    brim.name = 'hat-brim';
+    brim.position.set(0, 0.19, 0);
+    brim.rotation.z = 0.05;
+    brim.castShadow = true;
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.17, 0.15, 14), hatMaterial);
+    crown.name = 'hat-crown';
+    crown.position.set(0, 0.27, 0);
+    crown.castShadow = true;
+    bones.head.add(brim, crown);
+    accessories.push(brim, crown);
+
+    // Long coat tails over the hips: a tapered skirt that hides the hip seam and changes the outline.
+    const tails = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.34, 0.5, 12, 1, true), clothMaterial);
+    tails.name = 'coat-tails';
+    tails.position.set(0, 0.05, -0.02);
+    tails.castShadow = true;
+    bones.pelvis.add(tails);
+    accessories.push(tails);
+
+    // A satchel strap across the chest.
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(0.29, 0.025, 6, 16, Math.PI), trimMaterial);
+    strap.name = 'strap';
+    strap.rotation.set(Math.PI / 2, 0, 0.35);
+    strap.position.set(0, 0.02, 0.01);
+    bones.spine2.add(strap);
+    accessories.push(strap);
+
+    // A walking staff in the right hand; the hand bone carries it through every clip.
+    const staff = new THREE.Group();
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.026, 1.25, 6), staffMaterial);
+    shaft.position.y = -0.35;
+    shaft.castShadow = true;
+    const crook = new THREE.Mesh(new THREE.TorusGeometry(0.075, 0.022, 6, 12, Math.PI), staffMaterial);
+    crook.position.set(0, 0.26, 0.0);
+    crook.rotation.set(0, 0, 0);
+    staff.add(shaft, crook);
+    staff.name = 'staff';
+    staff.rotation.set(0.12, 0, 0);
+    rig.handR.add(staff);
+    accessories.push(shaft, crook);
+  } else {
+    // Flat cap: a low crown with a short peak. Short and wide, the opposite read to the guide's brim.
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.155, 0.16, 0.1, 14), hatMaterial);
+    band.name = 'cap-band';
+    band.position.set(0, 0.23, 0);
+    band.castShadow = true;
+    const peak = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.02, 0.16), hatMaterial);
+    peak.name = 'cap-peak';
+    peak.position.set(0, 0.19, 0.14);
+    peak.rotation.x = 0.12;
+    bones.head.add(band, peak);
+    accessories.push(band, peak);
+
+    // Apron: a broad panel from the belt to the knees, plus the neck strap that holds it up.
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.62, 0.03), clothMaterial);
+    apron.name = 'apron';
+    apron.position.set(0, -0.16, 0.22);
+    bones.spine1.add(apron);
+    const apronBib = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.3, 0.03), clothMaterial);
+    apronBib.position.set(0, 0.24, 0.19);
+    apronBib.rotation.x = -0.06;
+    bones.spine2.add(apronBib);
+    accessories.push(apron, apronBib);
+
+    // Rolled sleeve cuffs make the forearms read as bare and busy.
+    for (const [side, bone] of [['l', bones.lowerArmL], ['r', bones.lowerArmR]] as const) {
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.07, 0.07, 10), trimMaterial);
+      cuff.name = `cuff-${side}`;
+      cuff.position.y = -0.02;
+      bone.add(cuff);
+      accessories.push(cuff);
+    }
+  }
 
   const group = new THREE.Group();
+  group.name = `${kind}-npc`;
   group.add(rig.root);
   const motion = createMotion();
+  // A stable base yaw so an idle sway can be layered on top without accumulating drift.
+  const baseYaw = seed * 0.35;
+  group.rotation.y = baseYaw;
+
   return {
     group,
     rig,
     motion,
+    kind,
+    greetCooldown: 2 + (seed % 5),
+    step(dt, playerX, playerZ, seconds) {
+      const dx = playerX - group.position.x;
+      const dz = playerZ - group.position.z;
+      const distance = Math.hypot(dx, dz);
+      // Distance based update: beyond 45 m only the physics-free idle matters, so skip the pose work.
+      if (distance > 45) return;
+      this.greetCooldown = Math.max(0, this.greetCooldown - dt);
+      if (distance < 3.4 && this.greetCooldown === 0) {
+        rig.playClip('wave');
+        this.greetCooldown = 11;
+      } else if (this.greetCooldown === 0 && distance < 9 && kind === 'keeper') {
+        // The keeper wipes the counter when nobody is close: a small, readable secondary action.
+        rig.playClip('water');
+        this.greetCooldown = 17;
+      }
+      if (distance < 9) rig.lookAt(new THREE.Vector3(playerX, group.position.y + 1.5, playerZ));
+      else rig.lookAt(null);
+      // Idle sway: a slow weight shift and a small turn toward the player, never wandering off post.
+      const sway = Math.sin(seconds * 0.7 + seed) * 0.05;
+      group.rotation.y = baseYaw + sway + (distance < 4 ? Math.max(-0.5, Math.min(0.5, Math.atan2(dx, dz) - baseYaw)) * 0.45 : 0);
+      stepMotion(motion, dt, { moving: false, magnitude: 0, speed: 0 });
+      posePlayer(rig, motion, dt);
+    },
     dispose() {
-      apronMaterial.dispose();
+      clothMaterial.dispose();
+      trimMaterial.dispose();
       hatMaterial.dispose();
+      staffMaterial.dispose();
+      for (const mesh of accessories) mesh.geometry.dispose();
       rig.dispose();
     }
   };
