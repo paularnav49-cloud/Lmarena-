@@ -3,14 +3,18 @@ import { registerPlugin } from '@capacitor/core';
 const orientationPlugin=registerPlugin<{setLandscape():Promise<void>;setPortrait():Promise<void>;setImmersive(options:{enabled:boolean}):Promise<void>}>('GameOrientation');
 import type { AppState, IslandPlacement } from '../types';
 import { catalogueItem } from '../data/catalogue';
+import { escapeHtml } from '../components/ui';
 import { liftPlacement, placeFromInventory } from '../data/inventory';
 import { islandDefinition } from '../data/islands';
 import { reservedTile } from '../data/island';
 import { cropState, farmPlots, nodeState, positionedNodes } from '../data/world';
 import { stationsFor } from '../data/activities';
-import { wireGameWork, type GameWorkApi } from './gamework';
+import { nearbyTargets, wireGameWork, type GameWorkApi } from './gamework';
+import { equipTool, equippedTool, toolById } from '../data/tools';
+import { toolGlyph } from './toolglyph';
+import { CONSUMABLES } from '../data/inventoryview';
 import { applyLook, clampDistance, smoothingFor, wrapYaw } from './camera';
-import { createDaylight, configureRenderer, createEnvironment, skyColorFor, FOG_NEAR, SUN_DIRECTION } from './daylight';
+import { createDaylight, configureRenderer, createEnvironment, skyColorFor, FOG_COLOR, FOG_NEAR, SUN_DIRECTION } from './daylight';
 import { loadQuality, profileFor, saveQuality, nextQuality, type QualityProfile } from './quality';
 import { movementVector, turnToward, wrapAngle, PLAYER_RADIUS } from './controls';
 import { buildPlayer, createMotion, stepMotion, posePlayer, alignToGround, PLAYER_SPEC } from './player';
@@ -23,7 +27,7 @@ import { BRIDGE, HOUSE, PLOT, BUSH_BAND, ROCK_BAND, collisionRadius, sceneryTree
 import { bindJumpButton, createVertical, pressJump, stepVertical, type Vertical } from './controller';
 import { createSky } from './sky';
 import { createOcean } from './ocean';
-import { canopyCardGeometry, canopyOffsets, disposeFoliage, grassAtlasTexture, grassCardGeometry, grassTuftGeometry, irregularRockGeometry, leafAtlasTexture, GRASS_VARIANTS } from './vegetation';
+import { canopyCardGeometry, canopyOffsets, canopyShellGeometry, disposeFoliage, grassAtlasTexture, grassCardGeometry, grassTuftGeometry, irregularRockGeometry, leafAtlasTexture, GRASS_VARIANTS } from './vegetation';
 import { STARTER_HOUSE, STARTER_POND, inApproachZone, pruneApproachObstacles, starterHouseYaw, starterObstacles } from './placements';
 import { barrierAt, bridgesFrom, enteredIsland, groundAt, backgroundIslands, relativeCenter, terrainHeight, walkableAt, OCEAN_Y, worldIsland, WALK_RADIUS, ISLAND_RADIUS, COAST_RADIUS, COAST_SKIRT_RADIUS } from '../data/worldmap';
 import { equippedTools } from '../data/tools';
@@ -34,7 +38,7 @@ import { islandPlan, islandPaths, type IslandPlan } from '../data/islandplan';
 import { mergeGeometryList, mergeStaticMeshes } from './optimize';
 import { floatChip, haptic } from './feedback';
 import { islandLife } from '../data/living';
-import { THEMES, shade, themeArt } from './artDirection';
+import { THEMES, mix, shade, themeArt } from './artDirection';
 import { buildNpc, buildShop, buildWorkArea, paletteFor, type BuildingMaterials, type NpcRig, type Seat } from './buildings';
 import { buildToolModel, disposeProp, propMaterials } from './toolmodels';
 import { createPetMotion, stepPet, type PetMotion } from '../data/pets';
@@ -72,8 +76,8 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  // Batch 16 §A4: every major surface now carries height detail (bump) on top of its albedo, so
  // bark grain, plank fibres, shingle edges, stone cracks and soil clods catch the low sun.
  const sharedWood=surfaceMaterial({kind:'wood',color:0x9a7248,roughness:.78,metalness:.02,repeat:2,size:texSize,envMapIntensity:.7,bump:0.035}),
-   barkMat=surfaceMaterial({kind:'bark',color:art.trunk,roughness:.86,repeat:1,size:texSize,envMapIntensity:.6,bump:0.05}),
-   sharedLeaf=applyWind(surfaceMaterial({kind:'leaves',color:art.foliageDeep,roughness:.8,metalness:.02,repeat:1,size:texSize,envMapIntensity:.6,bump:0.012}),WIND_PRESETS.leaf),
+   barkMat=surfaceMaterial({kind:'bark',color:mix(art.trunk,0x9c8f7a,0.5),roughness:.92,repeat:1,size:texSize,envMapIntensity:.6,bump:0.05}),
+   sharedLeaf=applyWind(surfaceMaterial({kind:'leaves',color:mix(art.foliage,art.foliageDeep,0.55),roughness:.84,metalness:.02,repeat:1,size:texSize,envMapIntensity:.55,bump:0.012}),WIND_PRESETS.leaf),
    sharedStone=surfaceMaterial({kind:'rock',color:art.rock,roughness:.8,metalness:.04,repeat:2,size:texSize,envMapIntensity:.8,bump:0.045}),
    roofMat=surfaceMaterial({kind:'roof',color:0xc4644a,roughness:.72,repeat:3,size:texSize,envMapIntensity:.7,bump:0.04}),
    plasterMat=surfaceMaterial({kind:'plaster',color:0xeadcc0,roughness:.9,repeat:2,size:texSize,bump:0.015}),
@@ -85,8 +89,8 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  // Batch 16: a real sky (dome, drifting clouds, visible sun) and a shader ocean replace the flat
  // background colour and the CPU-animated water plane.
  const sky=createSky(quality);scene.add(sky.group);
- // A warm haze (not the old cool grey) so the sea, the far islands and the sky horizon meet softly.
- scene.fog=new THREE.Fog(0xe6ddcb,FOG_NEAR,340);
+ // Batch 21 §4: a cool, thin haze — warm cream fog was what turned the sea into "heaven".
+ scene.fog=new THREE.Fog(FOG_COLOR,FOG_NEAR,340);
  const daylight=createDaylight(profile);
  scene.add(daylight.sun,daylight.sun.target,daylight.hemi,daylight.ambient);
  let environment=createEnvironment(renderer,scene,profile);
@@ -142,7 +146,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  // can see from the camera: dry sand inland, wet sand at the waterline, with a gentle wash slope.
  const beachInner=WALK_RADIUS*0.84,beachOuter=COAST_RADIUS;
  {
-   const beachRings=5,beachVerts:number[]=[],beachColors:number[]=[],beachIndex:number[]=[];
+   const beachRings=9,beachVerts:number[]=[],beachColors:number[]=[],beachIndex:number[]=[];
    const drySand=new THREE.Color(art.sand),wetSand=new THREE.Color(art.wetSand),edgeSand=new THREE.Color(shade(art.wetSand,-0.1));
    const beachHeight=(r:number,a:number)=>{
      const inner=surface(WALK_RADIUS,a)+0.02;
@@ -156,9 +160,15 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
      for(let si=0;si<ns;si+=1){
        const a=si/ns*Math.PI*2,px=Math.cos(a)*r,pz=Math.sin(a)*r;
        beachVerts.push(px,beachHeight(r,a),pz);
-       const c=drySand.clone().lerp(wetSand,Math.pow(t,0.8));
-       if(t>0.72)c.lerp(edgeSand,(t-0.72)/0.28*0.7);
-       c.multiplyScalar(0.98+0.02*Math.sin(a*5+r*2));
+       // Batch 21 §5: the wet line used to snap in at t>0.72, which drew a pale ring around the
+       // whole island. Now the wetness ramps smoothly and is dithered per vertex, so the waterline
+       // is an irregular band of damp sand with no visible hoop.
+       const grain=Math.sin(a*11.3+r*7.9)*0.5+Math.sin(a*23.7-r*13.1)*0.3+Math.sin(a*4.1+r*3.3)*0.2;
+       const wet=Math.pow(t,0.72)*(0.94+0.06*grain);
+       const c=drySand.clone().lerp(wetSand,Math.min(1,Math.max(0,wet)));
+       const dampT=Math.min(1,Math.max(0,(t-0.5)/0.5));const damp=dampT*dampT*(3-2*dampT)*(0.45+0.25*grain);
+       c.lerp(edgeSand,Math.min(0.8,Math.max(0,damp)));
+       c.multiplyScalar(0.975+0.025*Math.sin(a*5+r*2)+0.012*grain);
        beachColors.push(c.r,c.g,c.b);
        if(ri<beachRings){
          const q=ri*ns+si,n=ri*ns+(si+1)%ns,qn=(ri+1)*ns+si,nn=(ri+1)*ns+(si+1)%ns;
@@ -415,7 +425,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    if(quality==='low')return undefined;
    const atlas=leafAtlasTexture(quality==='high'?512:256);
    if(!atlas)return undefined;
-   const material=new THREE.MeshStandardMaterial({map:atlas,alphaTest:.5,transparent:false,side:THREE.DoubleSide,roughness:.82,metalness:0,envMapIntensity:.55,color:art.foliage});
+   const material=new THREE.MeshStandardMaterial({map:atlas,alphaTest:.42,transparent:false,side:THREE.DoubleSide,roughness:.86,metalness:0,envMapIntensity:.5,color:art.foliage,vertexColors:true});
    material.shadowSide=THREE.DoubleSide;
    return applyWind(material,WIND_PRESETS.leaf);
  })();
@@ -430,43 +440,54 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    const group=new THREE.Group();
    const blobs=canopyOffsets(height,seed);
    let lowest=Infinity,highest=-Infinity;
-   for(const blob of blobs){
-     // Batch 18 §5: the solid core is kept (it carries the shadow and stops the crown looking hollow)
-     // but shrunk, and alpha-tested leaf cards define the silhouette around it.
-     const core=new THREE.Mesh(new THREE.IcosahedronGeometry(blob.r*0.66,detail),sharedLeaf);
-     core.position.set(blob.x,blob.y,blob.z);core.scale.set(1.08,0.9,1.08);core.castShadow=true;group.add(core);
-     lowest=Math.min(lowest,blob.y-blob.r*0.92);highest=Math.max(highest,blob.y+blob.r*0.92);
-   }
+   const shellRadius=Math.max(...blobs.map(blob=>blob.r));
+   blobs.forEach((blob,index) => {
+     // Batch 21 §2: the crown is a lumpy, noise-displaced shell, not a sphere. The leaf clusters sit
+     // inside its silhouette, so from every angle you see leaves growing out of foliage instead of
+     // cards glued onto a ball.
+     const shell=new THREE.Mesh(canopyShellGeometry(blob.r*0.86,seed+index*7),sharedLeaf);
+     shell.position.set(blob.x,blob.y,blob.z);
+     shell.castShadow=true;shell.receiveShadow=false;
+     group.add(shell);
+     lowest=Math.min(lowest,blob.y-blob.r*0.95);highest=Math.max(highest,blob.y+blob.r*0.95);
+   });
    if(leafCardMaterial){
+     // A second, smaller cluster pass on the crown's shoulders fills the gaps between shells.
      const cards=new THREE.Mesh(canopyCardGeometry(blobs,seed),leafCardMaterial);
      cards.castShadow=true;cards.receiveShadow=false;group.add(cards);
    }
    const canopyHeight=Math.max(0.4,highest-lowest);
-   const trunkTop=lowest+canopyHeight*0.25;
+   const trunkTop=lowest+canopyHeight*0.3;
    const trunkHeight=trunkTop+0.05;
-   const trunk=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*0.72,trunkR,trunkHeight,8),barkMat);
+   // Tapered trunk: thick at the ground, narrow where it enters the crown.
+   const trunk=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*0.5,trunkR*1.12,trunkHeight,9),barkMat);
    trunk.position.y=trunkHeight/2-0.05;trunk.castShadow=true;group.add(trunk);
-   // Root flare: the trunk widens where it meets the ground instead of ending in a clean cylinder.
-   const flare=new THREE.Mesh(new THREE.CylinderGeometry(trunkR,trunkR*1.65,0.22,8),barkMat);
-   flare.position.y=0.06;flare.castShadow=true;group.add(flare);
-   // Batch 16 §A5: 2-4 real branches grow from inside the trunk into the canopy clusters, so the
-   // silhouette is connected geometry rather than a crown hovering over a pole.
+   // Three root flares, so the tree is planted rather than stuck into the grass.
+   for(let root=0;root<3;root+=1){
+     const angle=(root/3)*Math.PI*2+seed*0.4;
+     const flare=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*0.55,trunkR*1.7,0.26,6),barkMat);
+     flare.position.set(Math.cos(angle)*trunkR*0.55,0.09,Math.sin(angle)*trunkR*0.55);
+     flare.rotation.z=Math.cos(angle)*0.32;flare.rotation.x=-Math.sin(angle)*0.32;
+     flare.castShadow=true;group.add(flare);
+   }
+   // Branches grow from inside the trunk into the crown, so the canopy is visibly connected.
    const branches=Math.min(4,blobs.length);
    for(let b=0;b<branches;b++){
      const blob=blobs[b];
-     const start=new THREE.Vector3(0,Math.max(0.15,trunkTop-0.12),0);
-     const end=new THREE.Vector3(blob.x*0.92,blob.y-blob.r*0.28,blob.z*0.92);
+     const start=new THREE.Vector3(0,Math.max(0.15,trunkTop-0.14),0);
+     const end=new THREE.Vector3(blob.x*0.9,blob.y-blob.r*0.22,blob.z*0.9);
      const direction=end.clone().sub(start);
      const length=direction.length();
      if(length<0.12)continue;
-     const radius=Math.max(0.022,trunkR*0.42);
-     const branch=new THREE.Mesh(new THREE.CylinderGeometry(radius*0.5,radius,length,6),barkMat);
+     const radius=Math.max(0.026,trunkR*0.46);
+     const branch=new THREE.Mesh(new THREE.CylinderGeometry(radius*0.4,radius,length,6),barkMat);
      branch.position.copy(start).addScaledVector(direction,0.5);
      branch.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),direction.clone().normalize());
      branch.castShadow=true;group.add(branch);
    }
-   // Batch 20 §6: trunk + flare + branches bake into one bark mesh, cores into one leaf mesh.
+   // Batch 20 §6 + 21 §2: shells, cards, trunk, flares and branches bake into a handful of meshes.
    mergeStaticMeshes(group);
+   void shellRadius; void detail;
    return group;
  }
  // (trunk + layered canopy), bushes 0.6-1.5 m, rocks 0.3-2 m, and every tree gets its own phase
@@ -486,7 +507,12 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    if(kind==='tree'){
      const size=sceneryTreeSize(i,theme);
      const height=treeHeight(size,i*7+3);
-     const tree=buildTree(i*13+5,height,Math.max(0.09,height*0.022),quality==='low'?0:1);
+     const tree=buildTree(i*13+5,height,Math.max(0.09,height*0.024),quality==='low'?0:1);
+     // Batch 21 §2: every tree differs in girth, height and lean, so the tree line stops looking like
+     // one tree copied around the island.
+     tree.scale.set(0.88+unit(i*17+4)*0.28,0.92+unit(i*19+2)*0.3,0.88+unit(i*23+6)*0.28);
+     tree.rotation.z=(unit(i*29+1)-0.5)*0.06;
+     tree.rotation.x=(unit(i*31+9)-0.5)*0.06;
      prop.add(tree);
      solids.push({x:px,z:pz,r:collisionRadius('tree',height)});
    }else if(kind==='bush'){
@@ -617,7 +643,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  const nearCount=Math.round(profile.grassTufts*0.62),farCount=Math.round(profile.grassTufts*0.38);
  const fields:THREE.InstancedMesh[]=[];
  for(let variant=0;variant<grassVariants;variant+=1){
-   const geometry=grassAtlas?grassCardGeometry(variant%GRASS_VARIANTS,0.36,0.44):grassTuftGeometry(quality==='low'?4:quality==='medium'?6:7);
+   const geometry=grassAtlas?grassCardGeometry(variant%GRASS_VARIANTS,0.3,0.5):grassTuftGeometry(quality==='low'?4:quality==='medium'?6:7);
    const mesh=new THREE.InstancedMesh(geometry,grassMaterial,Math.ceil((nearCount+farCount)/grassVariants)+1);
    mesh.instanceMatrix.setUsage(THREE.StaticDrawUsage);
    fields.push(mesh);
@@ -640,9 +666,10 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    const index=usedPerVariant[variant];
    if(index>=mesh.count)continue;
    mesh.setMatrixAt(index,grassDummy.matrix);
-   // Per-instance tint: golden dry blades, fresh green blades, everything in between.
+   // Per-instance tint: a little sun-bleached variety, but always green — Batch 21 §5 killed the
+   // straw-yellow version the player saw on the lawn.
    const dry=unit(i*13.7);
-   grassTint.setRGB(0.86+dry*0.24,0.9+dry*0.12,0.72+dry*0.1);
+   grassTint.setRGB(0.82+dry*0.18,0.88+dry*0.14,0.80+dry*0.12);
    mesh.setColorAt(index,grassTint);
    usedPerVariant[variant]=index+1;
  }
@@ -791,7 +818,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    model.rotation.set(-0.25,0,0.1);
    heldTool.add(model);
  };
- let gameState=state;const mutate=(fn:(s:AppState)=>AppState)=>{gameState=fn(gameState);update(fn);refreshHeldTool()};
+ let gameState=state;let hotbarRefresh:()=>void=()=>{};const mutate=(fn:(s:AppState)=>AppState)=>{gameState=fn(gameState);update(fn);refreshHeldTool();hotbarRefresh()};
  refreshHeldTool();let x=0,z=0,yaw=0,camYaw=0,camPitch=.19,camPitchTarget=.19,camDist=6.6,stickX=0,stickY=0,active=false,frame=0,last=0,selected:string|undefined,interaction:string|undefined;try{const v=JSON.parse(localStorage.getItem(savedKey(state.islands.activeId))||'{}');x=Number.isFinite(v.x)?v.x:0;z=Number.isFinite(v.z)?v.z:0;yaw=Number.isFinite(v.yaw)?v.yaw:0;camYaw=Number.isFinite(v.camYaw)?v.camYaw:0;camPitch=Number.isFinite(v.camPitch)?v.camPitch:.19;camPitchTarget=camPitch}catch{}
 
  // Batch 12 section 3: crossing a bridge hands the island over; a locked island shows its purchase
@@ -823,14 +850,82 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    });
  };
 
- const hud=root.querySelector<HTMLElement>('.game-hud')!;const inv=root.querySelector<HTMLElement>('.game-inventory')!;const knob=root.querySelector<HTMLElement>('.game-knob')!;const joystick=root.querySelector<HTMLElement>('.game-joystick')!;const look=root.querySelector<HTMLElement>('.game-look')!;
+ const hud=root.querySelector<HTMLElement>('.game-hud')!;const inv=root.querySelector<HTMLElement>('.game-inventory')!;const hotbar=root.querySelector<HTMLElement>('[data-hotbar]')!;const decorations=root.querySelector<HTMLElement>('[data-decorations]');const knob=root.querySelector<HTMLElement>('.game-knob')!;const joystick=root.querySelector<HTMLElement>('.game-joystick')!;const look=root.querySelector<HTMLElement>('.game-look')!;
  const renderInventory=()=>{const everyPlacement=Object.values(gameState.islands.layouts).flat();const entries=gameState.inventory.filter(e=>!everyPlacement.some(p=>p.inventoryId===e.id));inv.innerHTML=entries.length?entries.map(e=>{const it=catalogueItem(e.itemId);return it?`<button data-entry="${e.id}" class="game-item ${selected===e.id?'selected':''}"><img src="${it.artwork}"><span>${it.name}${gameState.inventory.filter(q=>q.itemId===e.itemId).length>1?` · ×${gameState.inventory.filter(q=>q.itemId===e.itemId).length}`:''}</span></button>`:''}).join(''):'<span class="game-empty">No unplaced items</span>';};renderInventory();
- const resize=()=>{const w=root.clientWidth,h=root.clientHeight;if(w&&h){renderer.setPixelRatio(Math.min(devicePixelRatio||1,profile.pixelRatioCap));renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}};const ro=new ResizeObserver(resize);ro.observe(root);resize();
+  // Batch 21 §3: the bottom bar is the player's real hotbar — every owned tool plus the consumables
+ // they have bought — and the decoration strip moved into its own Decorate panel behind a button.
+ type HotbarPick = { kind: 'tool' | 'item'; id: string; label: string; emoji: string };
+ let hotbarPick: HotbarPick | undefined;
+ const consumableCount = (id: string): number => {
+   const placedIds = new Set(Object.values(gameState.islands.layouts).flat().map(entry => entry.inventoryId));
+   return gameState.inventory.filter(entry => entry.itemId === id && !placedIds.has(entry.id)).length;
+ };
+ const hotbarPicks = (): HotbarPick[] => {
+   const equippedIds = new Set(Object.values(gameState.tools.equipped ?? {}) as string[]);
+   const tools = Object.values(gameState.tools.owned ?? {})
+     .filter((record): record is NonNullable<typeof record> => Boolean(record))
+     .map(record => toolById(record.id))
+     .filter((definition): definition is NonNullable<typeof definition> => Boolean(definition))
+     .sort((a, b) => Number(equippedIds.has(b.id)) - Number(equippedIds.has(a.id)) || b.tier - a.tier)
+     .map(definition => ({ kind: 'tool' as const, id: definition.id, label: definition.name, emoji: toolGlyph(definition.slot, 22) }));
+   const consumables = CONSUMABLES
+     .map(entry => ({ entry, count: consumableCount(entry.id) }))
+     .filter(row => row.count > 0)
+     .map(row => ({ kind: 'item' as const, id: row.entry.id, label: `${row.entry.name} ×${row.count}`, emoji: row.entry.emoji }));
+   return [...tools, ...consumables];
+ };
+ const renderHotbar = (): void => {
+   if (!hotbar) return;
+   const picks = hotbarPicks();
+   if (hotbarPick && !picks.some(pick => pick.kind === hotbarPick!.kind && pick.id === hotbarPick!.id)) hotbarPick = undefined;
+   const equippedIds = new Set(Object.values(gameState.tools.equipped ?? {}) as string[]);
+   hotbar.innerHTML = picks.length
+     ? picks.map(pick => {
+         const active = hotbarPick ? hotbarPick.kind === pick.kind && hotbarPick.id === pick.id : pick.kind === 'tool' && equippedIds.has(pick.id);
+         const worn = pick.kind === 'tool' && equippedIds.has(pick.id);
+         return `<button type="button" class="game-slot ${active ? 'is-active' : ''} ${worn ? 'is-equipped' : ''}" data-game-action="hotbar-select" data-kind="${pick.kind}" data-id="${escapeHtml(pick.id)}" aria-label="${escapeHtml(pick.label)}" aria-pressed="${active}">
+           <span class="game-slot__icon" aria-hidden="true">${pick.emoji}</span>
+           <span class="game-slot__label">${escapeHtml(pick.label)}</span>
+         </button>`;
+       }).join('')
+     : '<span class="game-empty">Buy a tool to fill your bar</span>';
+ };
+ const selectHotbar = (kind: string, id: string): void => {
+   const pick = hotbarPicks().find(entry => entry.kind === kind && entry.id === id);
+   if (!pick) return;
+   hotbarPick = pick;
+   if (pick.kind === 'tool') {
+     if (!equippedTool(gameState, (toolById(pick.id)?.slot ?? 'toolkit') as never) || equippedTool(gameState, (toolById(pick.id)?.slot ?? 'toolkit') as never)?.id !== pick.id) {
+       mutate(state => equipTool(state, pick.id as never));
+     }
+     refreshHeldTool();
+     floatChip(hud, `${pick.emoji} ${pick.label} in hand`, 'tool');
+   } else {
+     floatChip(hud, `${pick.emoji} ${pick.label} selected`, 'coins');
+   }
+   renderHotbar();
+ };
+ renderHotbar();
+ hotbarRefresh=renderHotbar;
+
+const resize=()=>{const w=root.clientWidth,h=root.clientHeight;if(w&&h){renderer.setPixelRatio(Math.min(devicePixelRatio||1,profile.pixelRatioCap));renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}};const ro=new ResizeObserver(resize);ro.observe(root);resize();
 
  inv.addEventListener('click',e=>{const b=(e.target as Element).closest<HTMLButtonElement>('[data-entry]');if(!b)return;selected=b.dataset.entry;renderInventory();placementGhost.visible=true;root.querySelector('.game-place-controls')?.classList.add('show')});let highlighted:THREE.Group|undefined;const raycaster=new THREE.Raycaster();const ndc=new THREE.Vector2();canvas.addEventListener('dblclick',e=>{ndc.x=e.offsetX/canvas.clientWidth*2-1;ndc.y=-(e.offsetY/canvas.clientHeight)*2+1;raycaster.setFromCamera(ndc,camera);raycaster.far=Infinity;const workHit=raycaster.intersectObjects(workGroups,true)[0];if(workHit){let node:THREE.Object3D|undefined=workHit.object;while(node&&!node.userData.workKey)node=node.parent??undefined;const key=node?.userData.workKey as string|undefined;const wx=(node?.userData.workX as number|undefined)??0;const wz=(node?.userData.workZ as number|undefined)??0;if(key&&Math.hypot(x-wx,z-wz)<4.4){interaction=undefined;workApiRef.interact(key);return}}const hit=raycaster.intersectObjects([...placementGroups.values()],true)[0];let object=hit?.object as THREE.Object3D|undefined;while(object&&!object.userData.placementId)object=object.parent??undefined;const id=object?.userData.placementId as string|undefined,group=id?placementGroups.get(id):undefined;if(!group||Math.hypot(x-group.position.x,z-group.position.z)>2.6)return;if(highlighted)highlighted.traverse(o=>{if(o instanceof THREE.Mesh){const m=o.material;if(!Array.isArray(m)&&m instanceof THREE.MeshStandardMaterial)m.emissive.setHex(0)}});highlighted=group;group.traverse(o=>{if(o instanceof THREE.Mesh){const m=o.material;if(!Array.isArray(m)&&m instanceof THREE.MeshStandardMaterial)m.emissive.setHex(0x254c18)}});interaction=id;const picked=gameState.islands.layouts[gameState.islands.activeId]?.find(q=>q.id===id);const pickedName=picked?catalogueItem(picked.itemId)?.name:'Object';const menuTitle=hud.querySelector<HTMLElement>('.game-menu strong');if(menuTitle)menuTitle.textContent=pickedName??'Object';hud.querySelector('.game-menu')?.classList.add('show')});
  const action=(e:Event)=>{const b=(e.target as Element).closest<HTMLElement>('[data-game-action]');if(!b)return;const a=b.dataset.gameAction;if(a==='exit')exit();if(a==='camera-reset'){camYaw=wrapYaw(yaw);camPitch=.19;camPitchTarget=.19;camDist=6.6}if(a==='quality'){saveQuality(nextQuality(quality));if(restart){restart();return}}
- if(a==='jump'){vertical=pressJump(vertical,performance.now());return}if(a==='use-tool'){const result=workApiRef.useEquippedTool();floatChip(hud,result.message,'tool');if(result.ok)haptic(12);return}
- if(a==='inventory-toggle'){inv.classList.toggle('is-collapsed');workApiRef.openBag()}if(a==='help'){const t=root.querySelector('.game-tutorial');t?.classList.remove('is-hidden');window.setTimeout(()=>t?.classList.add('is-hidden'),5500)}if(a==='pet-cancel'){selectedPet=undefined;root.querySelector('.game-pet-controls')?.classList.remove('show')}if(a==='pet-confirm'&&selectedPet&&petSpot.valid){const petId=selectedPet,tx=petSpot.x,ty=petSpot.y;mutate(s=>placePetAt(s,petId,tx,ty));const oldPet=petGroups.get(petId);if(oldPet)island.remove(oldPet);solids.splice(0,solids.length,...solids.filter(q=>!oldPet||Math.hypot(q.x-oldPet.position.x,q.z-oldPet.position.z)>.05));addPetModel(petId,tx,ty);selectedPet=undefined;root.querySelector('.game-pet-controls')?.classList.remove('show')}if(a==='cancel-place'){selected=undefined;placementGhost.visible=false;renderInventory();root.querySelector('.game-place-controls')?.classList.remove('show')}if(a==='place'&&selected){const entry=gameState.inventory.find(q=>q.id===selected);if(entry&&placementIsValid){const newPlacement:IslandPlacement={id:`game-${Date.now()}`,itemId:entry.itemId,inventoryId:entry.id,x:previewTile.x,y:previewTile.y,placedAt:new Date().toISOString()};mutate(s=>placeFromInventory(s,entry.id,previewTile.x,previewTile.y));
+ if(a==='jump'){vertical=pressJump(vertical,performance.now());return}if(a==='hotbar-select'){selectHotbar(b.dataset.kind??'tool',b.dataset.id??'');return}
+ if(a==='decorate-toggle'){if(decorations){decorations.hidden=!decorations.hidden;if(!decorations.hidden)renderInventory()}return}
+ if(a==='use-tool'){
+   // Batch 21 §3: Use follows the selected hotbar slot. A selected seed plants on the nearest free
+   // plot (opening the crop chooser); a selected tool runs the tool action through the same claim path.
+   if(hotbarPick&&hotbarPick.kind==='item'){
+     const target=nearbyTargets(gameState,x,z)[0];
+     if(!target){floatChip(hud,'Walk up to a plot first','tool');return}
+     if(target.kind==='plot'){workApiRef.interact(`plot:${target.id}`);floatChip(hud,`${hotbarPick.emoji} Choose a seed for this plot`,'coins');return}
+     floatChip(hud,`${hotbarPick.label} is used on plots`,'tool');return
+   }
+   const result=workApiRef.useEquippedTool();floatChip(hud,result.message,'tool');if(result.ok)haptic(12);return
+ }
+ if(a==='inventory-toggle'){workApiRef.openBag();return}if(a==='help'){const t=root.querySelector('.game-tutorial');t?.classList.remove('is-hidden');window.setTimeout(()=>t?.classList.add('is-hidden'),5500)}if(a==='pet-cancel'){selectedPet=undefined;root.querySelector('.game-pet-controls')?.classList.remove('show')}if(a==='pet-confirm'&&selectedPet&&petSpot.valid){const petId=selectedPet,tx=petSpot.x,ty=petSpot.y;mutate(s=>placePetAt(s,petId,tx,ty));const oldPet=petGroups.get(petId);if(oldPet)island.remove(oldPet);solids.splice(0,solids.length,...solids.filter(q=>!oldPet||Math.hypot(q.x-oldPet.position.x,q.z-oldPet.position.z)>.05));addPetModel(petId,tx,ty);selectedPet=undefined;root.querySelector('.game-pet-controls')?.classList.remove('show')}if(a==='cancel-place'){selected=undefined;placementGhost.visible=false;renderInventory();root.querySelector('.game-place-controls')?.classList.remove('show')}if(a==='place'&&selected){const entry=gameState.inventory.find(q=>q.id===selected);if(entry&&placementIsValid){const newPlacement:IslandPlacement={id:`game-${Date.now()}`,itemId:entry.itemId,inventoryId:entry.id,x:previewTile.x,y:previewTile.y,placedAt:new Date().toISOString()};mutate(s=>placeFromInventory(s,entry.id,previewTile.x,previewTile.y));
 addPlacement(newPlacement);placementGhost.visible=false;selected=undefined;renderInventory();root.querySelector('.game-place-controls')?.classList.remove('show')}}if(a==='work-toggle'){if(workApiRef.isOpen())workApiRef.close();else workApiRef.open();interaction=workApiRef.isOpen()?'work':interaction;return}
  if(a==='resume'){hud.querySelector('.game-menu')?.classList.remove('show');interaction=undefined;if(highlighted)highlighted.traverse(o=>{if(o instanceof THREE.Mesh&&o.material instanceof THREE.MeshStandardMaterial)o.material.emissive.setHex(0)});highlighted=undefined}if(a==='relocate'||a==='remove'){const p=(gameState.islands.layouts[gameState.islands.activeId]??[]).find(q=>q.id===interaction);if(p){mutate(s=>liftPlacement(s,p.id));const oldGroup=placementGroups.get(p.id);if(oldGroup){island.remove(oldGroup);placementGroups.delete(p.id)}const oldX=(p.x-3.5)*1.25,oldZ=(p.y-3.5)*1.25;for(let i=solids.length-1;i>=0;i--)if(Math.hypot(solids[i].x-oldX,solids[i].z-oldZ)<.06)solids.splice(i,1);hud.querySelector('.game-menu')?.classList.remove('show');interaction=undefined;selected=undefined;highlighted=undefined;renderInventory()}}};hud.addEventListener('click',action);
  // The button also listens for pointerdown, so a tap launches the jump even if the browser defers

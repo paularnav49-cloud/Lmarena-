@@ -71,9 +71,13 @@ test('canopy leaf patches sit on the crown instead of billboarding off it', asyn
   const geometry = canopyCardGeometry(blobs, 9);
   const position = geometry.getAttribute('position');
   assert.ok(position.count > 0, 'the card mesh has geometry');
-  for (let i = 0; i < position.count; i += 1) {
-    const attached = blobs.some(blob => Math.hypot(position.getX(i) - blob.x, (position.getY(i) - blob.y) * 0.8, position.getZ(i) - blob.z) <= blob.r * 1.6);
-    assert.ok(attached, 'every leaf patch vertex is on a crown');
+  // Batch 21 §2: patches are now larger and sit *inside* the crown silhouette, so the quad centres
+  // (not the far corners) are what must be on the crown — no patch floats away from its blob.
+  for (let quad = 0; quad < position.count; quad += 4) {
+    let cx = 0, cy = 0, cz = 0;
+    for (let v = 0; v < 4; v += 1) { cx += position.getX(quad + v) / 4; cy += position.getY(quad + v) / 4; cz += position.getZ(quad + v) / 4; }
+    const attached = blobs.some(blob => Math.hypot(cx - blob.x, (cy - blob.y) * 0.8, cz - blob.z) <= blob.r * 0.95);
+    assert.ok(attached, 'every leaf patch is rooted in a crown');
   }
   geometry.computeBoundingSphere();
   assert.ok(Number.isFinite(geometry.boundingSphere!.radius), 'the crown has a finite bound');

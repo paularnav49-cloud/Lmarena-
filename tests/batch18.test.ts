@@ -216,7 +216,7 @@ test('grass and canopy cards cover whole atlas cells and match their blob count'
   assert.ok(index, 'canopy cards are indexed');
   // Batch 20 §3: four to six tangent leaf patches per blob, wrapped onto the crown.
   const quads = index!.count / 6;
-  assert.ok(quads >= blobs.length * 4 && quads <= blobs.length * 6, `four to six wrapped leaf patches per blob (${quads} for ${blobs.length})`);
+  assert.ok(quads >= blobs.length * 7 && quads <= blobs.length * 10, `seven to ten wrapped leaf patches per blob (${quads} for ${blobs.length})`);
   canopy.computeBoundingBox();
   const box = canopy.boundingBox!;
   for (const blob of blobs) {
@@ -227,11 +227,14 @@ test('grass and canopy cards cover whole atlas cells and match their blob count'
     assert.ok(box.min.y <= blob.y + blob.r * 0.2, 'patches sit low on the crown, not only on top');
     assert.ok(box.min.x <= blob.x - blob.r * 0.5 || box.max.x >= blob.x + blob.r * 0.5, 'patches break the sides of the silhouette');
   }
-  // Every patch stays within 1.6 blob radii of its blob centre: attached foliage, not a floating card.
+  // Batch 21 §2: patches are rooted in the crown — their centres sit inside the blob, and the card is
+  // big enough that its edges disappear into the shell instead of hanging in the air.
   const position = canopy.getAttribute('position');
-  for (let i = 0; i < position.count; i += 1) {
-    const attached = blobs.some(blob => Math.hypot(position.getX(i) - blob.x, (position.getY(i) - blob.y) * 0.8, position.getZ(i) - blob.z) <= blob.r * 1.6);
-    assert.ok(attached, 'every patch vertex sits on a crown');
+  for (let quad = 0; quad < position.count; quad += 4) {
+    let cx = 0, cy = 0, cz = 0;
+    for (let v = 0; v < 4; v += 1) { cx += position.getX(quad + v) / 4; cy += position.getY(quad + v) / 4; cz += position.getZ(quad + v) / 4; }
+    const rooted = blobs.some(blob => Math.hypot(cx - blob.x, (cy - blob.y) * 0.8, cz - blob.z) <= blob.r * 0.95);
+    assert.ok(rooted, 'every leaf patch is rooted in a crown');
   }
 
   const grassAtlas = grassAtlasTexture(512)!;
@@ -309,7 +312,9 @@ test('inventory icons come from the real models and degrade to the glyph', async
   icons.disposeObjectIcons();
 
   const work = source('src/features/work.ts');
-  assert.match(work, /objectIcon\(toolIcon\(/, 'tool cards use the rendered tool');
+  // Batch 21 §6: tool rows use the rendered model, and the fallback is now a vector glyph, not an emoji.
+  assert.match(work, /toolObjectIcon\(toolIcon\(/, 'tool cards use the rendered tool');
+  assert.match(work, /toolGlyph\(slot/, 'the tool fallback is a real glyph');
   assert.match(work, /objectIcon\(resourceIcon\(row\.id\), row\.emoji/, 'resources fall back to the resource glyph');
   assert.match(work, /objectIcon\(petIcon\(row\.id\), row\.emoji/, 'companions fall back to the pet glyph');
   const module = source('src/features/objicons.ts');

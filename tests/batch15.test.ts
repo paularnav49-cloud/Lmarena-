@@ -266,7 +266,7 @@ test('canopy clusters overlap by at least 25 % for every seed', () => {
     }
   }
   const game = source('src/features/game3d.ts');
-  assert.match(game, /trunkTop=lowest\+canopyHeight\*0\.25/, 'the trunk reaches 25 % into the canopy');
+  assert.match(game, /trunkTop=lowest\+canopyHeight\*0\.3/, 'the trunk reaches 30 % into the canopy');
   assert.match(game, /trunkHeight=trunkTop\+0\.05/, 'the trunk is sunk 5 cm into the ground');
   for (const kind of ['branch', 'bush', 'vein', 'sandstone']) {
     assert.match(game, new RegExp(`node\\.kind==='${kind}'`), `the ${kind} node is rendered`);

@@ -333,82 +333,123 @@ function paintBody(profile: CharacterProfile, quality: Quality): { geometry: THR
   const ringCount = quality === 'high' ? 6 : quality === 'medium' ? 4 : 3;
   const girth = profile.build;
   const hipX = m.hipX;
-  const shoulderX = m.shoulderX;
   const torsoBottom = m.hipHeight;
   const torsoTop = m.shoulderHeight;
   const depth = profile.bodyDepth;
 
-  // Batch 20 §4: every vertex is tagged with the body part it belongs to. The tags drive skinning
-  // (a torso vertex can only ever be weighted to the spine chain), which is what stops the shirt hem
-  // from being dragged up by the hands during a jump.
+  // Batch 21 §1: chunky, stylised, hand-authored body.
   //
-  // Pelvis and thighs are one continuous silhouette: a wide tube up into an elliptical hip block.
+  // The previous body was a set of tapered tubes: a shirt with no seam, hands that were blobs and a
+  // head with a flat cap. This one is built like a toy figure — a wide head with a real face, a short
+  // thick neck, a barrel chest that narrows at the waist, chunky limbs with cuffs and seams, hands with
+  // fingers and boots with soles. The skeleton, joint heights and the 1.80 m / 0.55 m envelope are
+  // unchanged; the character reads as chunky because of head width, limb thickness and seam shading.
+  const headR = m.headHeight * 0.5;
+  const hairColour = new THREE.Color(c.cloth).multiplyScalar(0.62).lerp(new THREE.Color(0x3a2a20), 0.4);
+  const skinShadow = new THREE.Color(c.skin).multiplyScalar(0.86);
+  const shirtShadow = new THREE.Color(c.shirt).multiplyScalar(0.84);
+  const trouserShadow = new THREE.Color(c.trousers).multiplyScalar(0.84);
+  const bootShadow = new THREE.Color(c.boots).multiplyScalar(0.74);
+  const depthScale = depth / 0.35;
+
+  // Hips: wide enough to sit under a chunky chest, with a belt groove above it.
   builder.setPart('hips');
-  builder.tube(v(0, torsoBottom - 0.06 * profile.height, 0), v(0, torsoBottom + m.hipHeight * 0.16, 0), 0.15 * girth + profile.waist * 0.02, 0.155 * girth + profile.waist * 0.02, radial, ringCount, trousers, 1.3, depth / 0.35);
-  // Torso: chest flares to the shoulder line, narrows at the waist. The silhouette is narrower than
-  // before, so the arms read as arms instead of merging into a barrel.
-  builder.setPart('torso');
-  builder.tube(v(0, torsoBottom + m.hipHeight * 0.16, 0), v(0, torsoTop, 0), 0.145 * girth + profile.waist * 0.03, 0.165 * girth, radial, ringCount + 1, shirt, 1.28 + profile.waist * 0.2, (depth / 0.35) * 1.02);
-  builder.sphere(v(0, torsoTop - 0.02, 0), 0.115 * girth, shirt, radial, Math.max(6, ringCount), 1.62 + profile.waist * 0.18, 0.72, (depth / 0.35) * 1.06);
-  builder.sphere(v(0, torsoBottom + m.hipHeight * 0.16, 0), 0.13 * girth + profile.waist * 0.02, trousers, radial, Math.max(6, ringCount), 1.32, 0.66, depth / 0.35);
-  // Collar: a thin band at the throat so the shirt ends on a seam instead of a floating sphere.
-  builder.tube(v(0, torsoTop - 0.02, 0), v(0, torsoTop + 0.045, 0), 0.075 * girth, 0.062 * girth, radial, 1, shirt, 1.15, 1.0);
-
+  builder.tube(v(0, torsoBottom - 0.075, 0), v(0, torsoBottom + 0.10, 0), 0.168 * girth, 0.174 * girth, radial, ringCount, trousers, 1.24, depthScale);
   builder.setPart('belt');
-  builder.tube(v(0, torsoBottom + m.hipHeight * 0.2, 0), v(0, torsoBottom + m.hipHeight * 0.26, 0), 0.152 * girth, 0.15 * girth, radial, 1, belt, 1.32, depth / 0.35);
+  builder.tube(v(0, torsoBottom + 0.10, 0), v(0, torsoBottom + 0.148, 0), 0.178 * girth, 0.170 * girth, radial, 1, belt, 1.22, depthScale);
 
-  builder.setPart('neck');
-  builder.tube(v(0, torsoTop - 0.04, 0), v(0, m.headBase + 0.02, 0), 0.056 * girth, 0.05 * girth, radial, 2, skin);
+  // Torso: a barrel chest over a narrower waist, then a shoulder yoke that caps the top.
+  builder.setPart('torso');
+  builder.tube(v(0, torsoBottom + 0.148, 0), v(0, torsoTop - 0.20, 0), 0.152 * girth, 0.168 * girth, radial, ringCount + 2, shirt, 1.24, depthScale * 1.02);
+  builder.tube(v(0, torsoTop - 0.20, 0), v(0, torsoTop - 0.03, 0), 0.168 * girth, 0.158 * girth, radial, 2, shirt, 1.26, depthScale * 1.04);
+  builder.sphere(v(0, torsoTop - 0.035, 0), 0.158 * girth, shirt, radial, Math.max(8, ringCount + 1), 1.30, 0.62, depthScale * 1.04);
+  // Hem seam: a darker band where the shirt ends over the trousers.
+  builder.tube(v(0, torsoBottom + 0.140, 0), v(0, torsoBottom + 0.176, 0), 0.156 * girth, 0.156 * girth, radial, 1, shirtShadow, 1.24, depthScale * 1.02);
+  // Collar: a short flared band at the throat.
+  builder.tube(v(0, torsoTop + 0.006, 0), v(0, torsoTop + 0.062, 0), 0.086 * girth, 0.072 * girth, radial, 1, shirtShadow, 1.22, 1.12);
+  // Chest pocket with a flap, so the chest is not a blank surface.
+  builder.box(v(0.082, torsoTop - 0.30, 0.128 * depthScale), v(0.086, 0.10, 0.014), shirtShadow);
+  builder.box(v(0.082, torsoTop - 0.247, 0.132 * depthScale), v(0.092, 0.026, 0.016), new THREE.Color(c.shirt).multiplyScalar(0.72));
 
-  // Head: skull, brow, nose, ears, plus a hair cap and a small fringe.
-  builder.setPart('head');
-  const headRadius = m.headHeight * 0.5;
-  // Skull: taller than wide, with a jaw that tapers. The crown lands exactly at profile.height.
-  builder.sphere(v(0, m.headCentre, 0), headRadius, skin, radial + 4, Math.max(8, ringCount * 2), 0.92, 1.0, 0.98);
-  // Hair cap, flattened and sunk so it never pokes through the crown.
-  builder.sphere(v(0, m.headCentre + headRadius * 0.3, -headRadius * 0.1), headRadius * 0.94, new THREE.Color(c.cloth).multiplyScalar(0.55), radial + 2, Math.max(6, ringCount), 0.98, 0.62, 1.0);
-  // Fringe: a short slab over the brow, angled forward.
-  builder.box(v(0, m.headCentre + headRadius * 0.42, headRadius * 0.56), v(headRadius * 1.3, headRadius * 0.34, headRadius * 0.4), new THREE.Color(c.cloth).multiplyScalar(0.62));
-  builder.sphere(v(0, m.headCentre + headRadius * 0.02, headRadius * 0.92), headRadius * 0.2, skin, 10, 6, 1.1, 1.0, 1.0);
-  builder.sphere(v(headRadius * 0.9, m.headCentre - headRadius * 0.05, 0), headRadius * 0.24, skin, 8, 6, 0.6, 1.0, 0.75);
-  builder.sphere(v(-headRadius * 0.9, m.headCentre - headRadius * 0.05, 0), headRadius * 0.24, skin, 8, 6, 0.6, 1.0, 0.75);
-
-  // Arms: clavicle, upper arm, forearm, palm, thumb. Radii taper so the silhouette is a limb, not a hose.
+  // Arms: sleeve, cuff, bare forearm, palm with four fingers and a thumb.
   for (const side of [1, -1] as const) {
     builder.setPart(side > 0 ? 'armL' : 'armR');
-    const sx = side * shoulderX;
-    const clav = side * m.clavicle;
-    builder.tube(v(clav, torsoTop, 0), v(sx, torsoTop - 0.01, 0), 0.075 * girth, 0.062 * girth, radial, 2, shirt, 1, 1);
-    builder.sphere(v(sx, torsoTop - 0.01, 0), 0.068 * girth, shirt, radial, Math.max(6, ringCount), 1.05, 1.0, 1.0);
-    // Sleeve, ending in a cuff above the elbow.
-    builder.tube(v(sx, torsoTop - 0.02, 0), v(sx, torsoTop - m.upperArm * 0.82, 0), 0.062 * girth, 0.05 * girth, radial, ringCount, shirt);
-    builder.tube(v(sx, torsoTop - m.upperArm * 0.82, 0), v(sx, torsoTop - m.upperArm * 0.86, 0), 0.052 * girth, 0.05 * girth, radial, 1, new THREE.Color(c.shirt).multiplyScalar(0.82));
-    builder.sphere(v(sx, torsoTop - m.upperArm, 0), 0.052 * girth, skin, radial, Math.max(6, ringCount));
-    builder.tube(v(sx, torsoTop - m.upperArm * 0.86, 0), v(sx, torsoTop - m.upperArm - m.lowerArm, 0), 0.05 * girth, 0.04 * girth, radial, ringCount, skin);
-    const wrist = torsoTop - m.upperArm - m.lowerArm;
-    builder.sphere(v(sx, wrist, 0), 0.04 * girth, skin, radial, Math.max(6, ringCount));
-    // Palm and thumb: a tool is gripped, not floated near a block.
-    builder.box(v(sx, wrist - m.hand * 0.5, 0.012), v(0.072 * girth, m.hand * 1.05, 0.052 * girth), skin);
-    builder.tube(v(sx - side * 0.022, wrist - m.hand * 0.35, 0.02), v(sx - side * 0.04, wrist - m.hand * 0.7, 0.05), 0.015 * girth, 0.012 * girth, 7, 2, skin);
+    const sx = side * m.shoulderX;
+    const shoulderY = torsoTop - 0.015;
+    builder.sphere(v(sx, shoulderY, 0), 0.069 * girth, shirt, radial, Math.max(8, ringCount), 1.0, 1.0, depthScale);
+    builder.tube(v(sx, shoulderY - 0.005, 0), v(sx, shoulderY - m.upperArm * 0.90, 0), 0.069 * girth, 0.058 * girth, radial, ringCount, shirt);
+    // Cuff where the sleeve ends.
+    builder.tube(v(sx, shoulderY - m.upperArm * 0.90, 0), v(sx, shoulderY - m.upperArm * 0.98, 0), 0.060 * girth, 0.058 * girth, radial, 1, shirtShadow);
+    const elbowY = shoulderY - m.upperArm;
+    const wristY = elbowY - m.lowerArm;
+    builder.tube(v(sx, shoulderY - m.upperArm * 0.96, 0), v(sx, wristY + 0.02, 0), 0.055 * girth, 0.046 * girth, radial, ringCount, skin);
+    // Elbow crease, so the arm reads as jointed even when straight.
+    builder.sphere(v(sx, elbowY, 0), 0.052 * girth, skinShadow, radial, Math.max(6, ringCount), 1.0, 0.9, 1.0);
+    // Wrist and palm.
+    builder.sphere(v(sx, wristY, 0), 0.045 * girth, skin, radial, Math.max(6, ringCount));
+    builder.box(v(sx, wristY - 0.052, 0.004), v(0.086 * girth, 0.078, 0.062), skin);
+    // Four fingers.
+    for (let finger = 0; finger < 4; finger += 1) {
+      const fx = sx + (finger - 1.5) * 0.0205 * girth;
+      builder.box(v(fx, wristY - 0.104, 0.010), v(0.0175, 0.046, 0.046), skinShadow);
+    }
+    // Thumb, angled off the palm.
+    builder.box(v(sx - side * 0.048 * girth, wristY - 0.058, 0.030), v(0.022, 0.048, 0.030), skin);
   }
 
-  // Legs: thigh, knee, calf, boot.
+  // Legs: thick thigh, knee, calf, trouser cuff and a chunky boot with a sole.
   for (const side of [1, -1] as const) {
     builder.setPart(side > 0 ? 'legL' : 'legR');
     const hx = side * hipX;
-    builder.tube(v(hx, torsoBottom + 0.01, 0), v(hx, torsoBottom - m.thigh, 0), 0.088 * girth, 0.07 * girth, radial, ringCount, trousers);
-    builder.sphere(v(hx, torsoBottom - m.thigh, 0), 0.072 * girth, trousers, radial, Math.max(6, ringCount));
-    builder.tube(v(hx, torsoBottom - m.thigh, 0), v(hx, m.ankle, 0), 0.068 * girth, 0.05 * girth, radial, ringCount, trousers);
-    // The ankle sphere is lifted so the boot sole, not the joint ball, is the lowest point (y = 0).
-    builder.sphere(v(hx, m.ankle + 0.02, 0), 0.05 * girth, boots, radial, Math.max(6, ringCount));
-    // Boot: heel to toe, 0.25 m long, flat sole at y = 0.
-    builder.box(v(hx, 0.045, 0.055), v(0.105, 0.09, 0.25), boots);
-    builder.tube(v(hx, 0.075, -0.02), v(hx, 0.055, 0.17), 0.055, 0.035, 8, 2, boots);
+    builder.tube(v(hx, torsoBottom + 0.03, 0), v(hx, torsoBottom - m.thigh, 0), 0.108 * girth, 0.088 * girth, radial, ringCount, trousers);
+    builder.sphere(v(hx, torsoBottom - m.thigh, 0), 0.090 * girth, trouserShadow, radial, Math.max(6, ringCount), 1.0, 0.92, 1.0);
+    builder.tube(v(hx, torsoBottom - m.thigh, 0), v(hx, m.ankle + 0.055, 0), 0.086 * girth, 0.062 * girth, radial, ringCount, trousers);
+    builder.tube(v(hx, m.ankle + 0.055, 0), v(hx, m.ankle + 0.085, 0), 0.066 * girth, 0.064 * girth, radial, 1, trouserShadow);
+    builder.sphere(v(hx, m.ankle + 0.05, 0), 0.052 * girth, boots, radial, Math.max(6, ringCount));
+    // Boot: sole at y = 0 exactly, upper above it, toe cap in front.
+    builder.box(v(hx, 0.075, 0.030), v(0.146, 0.126, 0.255), boots);
+    builder.box(v(hx, 0.026, 0.040), v(0.154, 0.052, 0.290), bootShadow);
+    builder.box(v(hx, 0.098, 0.140), v(0.132, 0.056, 0.070), boots);
   }
 
-  // Scarf: a short cloth strip at the throat, the one thing that moves on its own.
+  // Neck: short and thick, so the head sits on the body instead of floating.
+  builder.setPart('neck');
+  builder.tube(v(0, torsoTop + 0.02, 0), v(0, m.headBase + 0.035, 0), 0.080 * girth, 0.068 * girth, radial, 2, skin);
+
+  // Head: wide skull, cheeks, jaw, nose, mouth, eyes with brows, ears.
+  builder.setPart('head');
+  builder.sphere(v(0, m.headCentre, 0), headR, skin, radial + 6, Math.max(10, ringCount * 2), 1.16, 1.0, 1.04);
+  // Cheeks and jaw: the wide, soft lower face that makes the head read as chunky.
+  builder.sphere(v(0, m.headCentre - headR * 0.20, headR * 0.34), headR * 0.80, skin, radial, Math.max(8, ringCount + 1), 1.06, 0.78, 0.92);
+  builder.sphere(v(0, m.headCentre - headR * 0.52, headR * 0.10), headR * 0.62, skinShadow, radial, Math.max(6, ringCount), 1.02, 0.68, 0.94);
+  // Nose.
+  builder.box(v(0, m.headCentre - headR * 0.02, headR * 1.00), v(headR * 0.24, headR * 0.28, headR * 0.20), skin);
+  const eyeY = m.headCentre + headR * 0.10;
+  const eyeZ = headR * 0.84;
+  for (const side of [1, -1] as const) {
+    // Eye white, iris, pupil.
+    builder.sphere(v(side * headR * 0.40, eyeY, eyeZ), headR * 0.205, new THREE.Color(0xf7f2ea), 10, 8, 1.0, 1.15, 0.52);
+    builder.sphere(v(side * headR * 0.42, eyeY, eyeZ + headR * 0.10), headR * 0.108, new THREE.Color(0x2c3644), 8, 6, 1.0, 1.0, 0.7);
+    builder.sphere(v(side * headR * 0.43, eyeY, eyeZ + headR * 0.15), headR * 0.048, new THREE.Color(0x0b0e12), 6, 5, 1.0, 1.0, 0.6);
+    // Brow bar.
+    builder.box(v(side * headR * 0.40, eyeY + headR * 0.30, eyeZ), v(headR * 0.33, headR * 0.072, headR * 0.10), hairColour);
+    // Ear.
+    builder.sphere(v(side * headR * 0.92, m.headCentre - headR * 0.04, 0), headR * 0.20, skin, 8, 6, 0.52, 1.0, 0.82);
+  }
+  // Mouth line.
+  builder.box(v(0, m.headCentre - headR * 0.36, headR * 0.94), v(headR * 0.28, headR * 0.055, headR * 0.06), new THREE.Color(0x7a433a));
+
+  // Hair: a wide cap hugging the skull, a fringe over the brow and a soft tuft on top.
+  builder.sphere(v(0, m.headCentre + headR * 0.24, -headR * 0.05), headR * 1.01, hairColour, radial + 2, Math.max(8, ringCount * 2), 1.14, 0.70, 1.03);
+  builder.box(v(0, m.headCentre + headR * 0.44, headR * 0.58), v(headR * 1.24, headR * 0.20, headR * 0.34), hairColour);
+  builder.sphere(v(0, m.headCentre + headR * 0.58, -headR * 0.12), headR * 0.56, hairColour, radial, Math.max(6, ringCount), 1.05, 0.46, 0.98);
+  for (const side of [1, -1] as const) {
+    builder.box(v(side * headR * 0.86, m.headCentre + headR * 0.02, headR * 0.10), v(headR * 0.20, headR * 0.42, headR * 0.30), hairColour);
+  }
+
+  // Scarf / collar cloth at the throat (NPCs wear it as a coat collar).
   builder.setPart('scarf');
-  builder.tube(v(0, m.headBase - 0.02, -0.02), v(0, m.headBase + 0.06, 0.02), 0.062, 0.058, radial, 1, cloth, 1.15, 1.0);
+  builder.tube(v(0, m.headBase - 0.03, -0.02), v(0, m.headBase + 0.05, 0.02), 0.084 * girth, 0.076 * girth, radial, 1, cloth, 1.14, 1.0);
 
   const geometry = builder.build();
   geometry.userData.parts = builder.parts.slice();

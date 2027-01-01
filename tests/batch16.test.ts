@@ -239,9 +239,10 @@ test('the character keeps one shared satin material on one skinned mesh', () => 
 
 test('the sky has a blue gradient, layered clouds and a sun aligned with the light', () => {
   const sky = source('src/features/sky.ts');
-  assert.match(sky, /#1d5fb8/, 'deep blue zenith');
-  assert.match(sky, /#7db6e6/, 'lighter mid sky');
-  assert.match(sky, /#f2e2c6/, 'warm horizon band');
+  // Batch 21 §4: colder zenith, a clearer mid ramp and a cool horizon band that keeps a waterline.
+  assert.match(sky, /#1552ad/, 'deep blue zenith');
+  assert.match(sky, /#5f9fdb/, 'lighter mid sky');
+  assert.match(sky, /#c8dee6/, 'cool horizon band');
   assert.match(sky, /SUN_DIRECTION/, 'the sun uses the same fixed direction as the light');
   assert.match(sky, /AdditiveBlending/, 'the sun glows without becoming a white disc');
   assert.match(sky, /puff\(/, 'clouds are shaded puffs, not flat circles');
@@ -310,8 +311,9 @@ test('major surfaces carry height detail and trees have real branches', () => {
     assert.match(game, new RegExp(`kind:'${kind}'`), `${kind} is textured`);
   }
   assert.match(game, /bump:0\.05/, 'bark has the strongest height detail');
-  assert.match(game, /const flare=new THREE\.Mesh\(new THREE\.CylinderGeometry\(trunkR,trunkR\*1\.65/, 'root flare grounds the trunk');
-  assert.match(game, /const branch=new THREE.Mesh\(new THREE.CylinderGeometry\(radius\*0\.5,radius,length,6\),barkMat\)/, 'branches grow into the canopy');
+  // Batch 21 §2: three angled root flares and tapered branches.
+  assert.match(game, /const flare=new THREE\.Mesh\(new THREE\.CylinderGeometry\(trunkR\*0\.55,trunkR\*1\.7/, 'root flares ground the trunk');
+  assert.match(game, /const branch=new THREE.Mesh\(new THREE\.CylinderGeometry\(radius\*0\.4,radius,length,6\),barkMat\)/, 'branches grow into the canopy');
   assert.match(game, /branch\.quaternion\.setFromUnitVectors/, 'branches are aimed at their foliage cluster');
 });
 

@@ -61,12 +61,16 @@ export function skyTexture(quality: Quality): HTMLCanvasElement | undefined {
   if (!ctx) return undefined;
 
   const gradient = ctx.createLinearGradient(0, 0, 0, height);
-  gradient.addColorStop(0, '#1d5fb8');
-  gradient.addColorStop(0.32, '#3f87d4');
-  gradient.addColorStop(0.56, '#7db6e6');
-  gradient.addColorStop(0.7, '#bcdced');
-  gradient.addColorStop(0.8, '#f2e2c6');
-  gradient.addColorStop(0.9, '#e7dcc9');
+  // Batch 21 §4: a real vertical ramp with an explicit, slightly cool horizon band at v≈0.5 so the
+  // sky and the sea meet on a readable waterline instead of blending into one cream wash.
+  gradient.addColorStop(0, '#1552ad');
+  gradient.addColorStop(0.22, '#2f78c9');
+  gradient.addColorStop(0.38, '#5f9fdb');
+  gradient.addColorStop(0.46, '#93c2e4');
+  gradient.addColorStop(0.5, '#c8dee6');
+  gradient.addColorStop(0.54, '#c2d9df');
+  gradient.addColorStop(0.68, '#cfdcdc');
+  gradient.addColorStop(0.86, '#dfe2da');
   gradient.addColorStop(1, '#cfd6d6');
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, width, height);

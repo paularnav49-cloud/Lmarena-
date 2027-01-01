@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { LIGHTING, PALETTE, THEMES } from './artDirection';
+import { LIGHTING, THEMES } from './artDirection';
 import type { Quality, QualityProfile } from './quality';
 
 // Batch 13 section 4: the world is permanently in daylight. Nothing in this module accepts a clock,
@@ -25,7 +25,8 @@ export const HEMI_INTENSITY = LIGHTING.hemiIntensity;
 export const AMBIENT_COLOR = LIGHTING.ambientColour;
 export const AMBIENT_INTENSITY = LIGHTING.ambientIntensity;
 export const EXPOSURE = LIGHTING.exposure;
-export const FOG_COLOR = PALETTE.fog;
+// Batch 21 §4: a cool, thin haze instead of warm cream, so the sea and the sky stay distinct.
+export const FOG_COLOR = 0xc6d9dd;
 export const FOG_NEAR = LIGHTING.fogNear;
 export const FOG_FAR = LIGHTING.fogFar;
 

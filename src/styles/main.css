@@ -299,3 +299,45 @@ html:has(body.island-viewer-open){background:#102340}body.island-viewer-open{ove
 @keyframes game-float-rise{0%{opacity:0;transform:translate(-50%,8px) scale(.94)}18%{opacity:1;transform:translate(-50%,0) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-26px) scale(.98)}}
 @keyframes game-float-fade{0%{opacity:0}20%{opacity:1}100%{opacity:0}}
 @media (prefers-reduced-motion: reduce){.game-float{animation:game-float-fade 1.2s ease-out forwards}}
+
+/* Batch 21 §3: bottom hotbar (tools + bought supplies) and the separate decoration drawer. */
+.game-hotbar{position:absolute;bottom:max(16px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;gap:8px;max-width:min(58vw,560px);overflow-x:auto;padding:8px;border-radius:18px;background:#0d1d31c4;backdrop-filter:blur(10px);pointer-events:auto;z-index:2;scrollbar-width:none}
+.game-hotbar::-webkit-scrollbar{display:none}
+.game-slot{flex:0 0 auto;min-width:68px;max-width:92px;display:grid;justify-items:center;gap:2px;border:1px solid #ffffff2e;border-radius:12px;background:#ffffff12;color:#f4f8f1;padding:6px 8px;font-size:10px;line-height:1.15;cursor:pointer;transition:background .15s ease,transform .12s ease}
+.game-slot:active{transform:scale(.95)}
+.game-slot__icon{font-size:20px;line-height:1}
+.game-slot__label{font-weight:700;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:84px}
+.game-slot.is-equipped{border-color:#9ef0a8aa;box-shadow:inset 0 0 0 1px #9ef0a855}
+.game-slot.is-active{background:#5fc46acc;border-color:#d8ffe0;color:#08281a}
+.game-decorations{position:absolute;bottom:calc(max(16px,env(safe-area-inset-bottom)) + 84px);left:50%;transform:translateX(-50%);width:min(70vw,660px);background:#0d1d31e6;border:1px solid #ffffff26;border-radius:16px;padding:10px;pointer-events:auto;z-index:3;backdrop-filter:blur(10px)}
+.game-decorations[hidden]{display:none}
+.game-decorations__head{display:flex;align-items:center;gap:10px;margin-bottom:8px;color:#f4f8f1;font-size:13px}
+.game-decorations__head .muted{margin-left:auto;opacity:.7;font-size:11px}
+.game-decorations__close{border:1px solid #ffffff33;background:#ffffff14;color:#fff;border-radius:10px;width:28px;height:28px;cursor:pointer}
+.game-decorate{position:absolute;top:calc(max(12px,env(safe-area-inset-top)) + 44px);right:max(14px,env(safe-area-inset-right));border:1px solid #ffffff42;color:#fff;background:#102137bb;border-radius:20px;padding:8px 13px;font-weight:800;pointer-events:auto;z-index:2}
+
+/* Batch 21 §6: the bag drawer had no row layout at all — icon, copy and buttons flowed as loose
+   inline boxes, so long item names and the Sell buttons overlapped and clipped. */
+.bag-list{display:grid;gap:8px}
+.bag-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;border:1px solid #ffffff22;border-radius:12px;padding:8px 10px;background:#0f2237}
+.bag-row.is-equipped{border-color:#9ef0a8aa;background:#123027}
+.bag-row__icon{display:grid;place-items:center;width:38px;height:38px;border-radius:10px;background:#ffffff12;font-size:18px;flex:0 0 auto}
+.bag-row__copy{display:grid;gap:2px;min-width:0}
+.bag-row__copy strong{font-size:13px;line-height:1.3;overflow-wrap:anywhere}
+.bag-row__copy small{font-size:11px;line-height:1.35;color:#c3d3c6;overflow-wrap:anywhere}
+.bag-row>.button-row{justify-content:flex-end;gap:6px;flex-wrap:nowrap}
+.bag-row .button{min-height:34px;padding:6px 10px;font-size:11px;white-space:nowrap}
+.bag-row .badge{font-size:10px;padding:2px 6px}
+.tool-glyph{display:block;color:#d9c79a}
+@media (max-width:760px){
+  .bag-row{grid-template-columns:auto minmax(0,1fr)}
+  .bag-row>.button-row,.bag-row>button{grid-column:1/-1;justify-content:flex-start;flex-wrap:wrap}
+  /* Keep the last bag row clear of the hotbar and the safe area. */
+  .game-work__body{padding-bottom:calc(88px + env(safe-area-inset-bottom,0px))}
+}
+@media (max-width:760px){
+  /* Decorate sits under Work in the top-right stack; the hotbar owns the bottom of the screen. */
+  .game-decorate{right:12px;top:calc(max(12px,env(safe-area-inset-top)) + 84px);padding:8px 10px;font-size:12px}
+  .game-decorations{width:min(94vw,660px);bottom:calc(max(16px,env(safe-area-inset-bottom)) + 88px)}
+  .game-hotbar{max-width:calc(100vw - 152px);bottom:max(14px,env(safe-area-inset-bottom))}
+}

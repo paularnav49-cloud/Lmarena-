@@ -51,10 +51,12 @@ const vertexShader = /* glsl */ `
     vec2 slope = vec2(0.0);
 
     float h = 0.0;
-    h += wave(p, normalize(vec2(1.0, 0.35)), 46.0, 0.55, 0.16, slope);
-    h += wave(p, normalize(vec2(-0.55, 1.0)), 27.0, 0.72, 0.10, slope);
-    h += wave(p, normalize(vec2(0.8, -0.9)), 15.0, 0.95, 0.055, slope);
-    h += wave(p, normalize(vec2(-1.0, -0.25)), 8.5, 1.25, 0.028, slope);
+    // Batch 21 §4: shorter, taller swells. The old wavelengths were long enough that a phone-sized
+    // view of the sea looked like a still pond; these crest and trough within 6-20 m of the player.
+    h += wave(p, normalize(vec2(1.0, 0.35)), 34.0, 0.6, 0.26, slope);
+    h += wave(p, normalize(vec2(-0.55, 1.0)), 21.0, 0.8, 0.17, slope);
+    h += wave(p, normalize(vec2(0.8, -0.9)), 12.0, 1.05, 0.095, slope);
+    h += wave(p, normalize(vec2(-1.0, -0.25)), 6.5, 1.4, 0.05, slope);
 
     pos.y += h * uAmplitude;
     vCrest = h;
@@ -79,6 +81,7 @@ const fragmentShader = /* glsl */ `
   uniform vec3 uSky;
   uniform vec3 uHorizon;
   uniform vec3 uFoam;
+  uniform vec3 uHaze;
   uniform vec3 uSunColor;
   uniform vec3 uIsland[${MAX_ISLANDS}];
   uniform int uIslandCount;
@@ -128,7 +131,7 @@ const fragmentShader = /* glsl */ `
     normal = normalize(normal + vec3(chopA.x + chopB.x, 0.0, chopA.y + chopB.y) * uNormalScale);
     // Slow secondary swell keeps the horizon from looking like a still pond.
     float rippleA = sin(p.x * 1.7 + uTime * 1.9) * cos(p.y * 1.3 - uTime * 1.45);
-    normal = normalize(normal + vec3(rippleA * 0.022, 0.0, 0.0));
+    normal = normalize(normal + vec3(rippleA * 0.05, 0.0, rippleA * 0.03));
 
     // Foam and caustic noise, two scales, scrolled in different directions.
     float foamA = texture2D(uFoamMap, p * 0.055 + uTime * vec2(0.013, -0.007)).r;
@@ -138,13 +141,13 @@ const fragmentShader = /* glsl */ `
     // ---- fresnel: more sky at grazing angles, more water colour looking down
     float fresnel = pow(1.0 - clamp(dot(normal, viewDir), 0.0, 1.0), 3.2);
     vec3 skyTint = mix(uHorizon, uSky, clamp(viewDir.y * 1.6, 0.0, 1.0));
-    water = mix(water, skyTint, fresnel * 0.55);
+    water = mix(water, skyTint, fresnel * 0.30);
 
     // ---- sun glitter: one golden band aligned with the fixed sun, broken up by noise
     vec3 reflected = reflect(-uSunDir, normal);
     float spec = pow(max(dot(reflected, viewDir), 0.0), mix(90.0, 260.0, foamB));
     float sparkle = 0.55 + 0.45 * hash(floor(p * 2.2) + floor(uTime * 1.6));
-    float glint = spec * (0.6 + 1.8 * sparkle);
+    float glint = spec * (0.35 + 0.95 * sparkle);
     water += uSunColor * glint;
 
     // ---- Batch 18 foam: ragged noise lace at the shoreline, a soft wash just outside it, and
@@ -158,15 +161,17 @@ const fragmentShader = /* glsl */ `
 
     // ---- atmospheric fade into the warm horizon, independent of the scene fog
     float viewDistance = length(cameraPosition - vWorld);
-    float haze = smoothstep(110.0, 320.0, viewDistance);
-    water = mix(water, uHorizon, haze * 0.85);
+    float haze = smoothstep(150.0, 340.0, viewDistance);
+    // The far sea cools toward a blue-grey air tone instead of dissolving into the warm sky, so there
+    // is always a visible waterline between sea and horizon.
+    water = mix(water, uHaze, haze * 0.55);
 
     // Gentle specular sheen on crests, so the waves read even without the sun glint.
-    water += vec3(0.03, 0.05, 0.06) * clamp(vCrest * 2.4, 0.0, 1.0);
+    water += vec3(0.02, 0.035, 0.045) * clamp(vCrest * 2.0, 0.0, 1.0);
 
     // Manual ACES-style shoulder plus sRGB transfer. ShaderMaterial does not receive the renderer's
     // tone-mapping chunks, so the ocean applies the same look itself and stays consistent.
-    vec3 x = max(vec3(0.0), water * 1.06);
+    vec3 x = max(vec3(0.0), water);
     vec3 mapped = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
     gl_FragColor = vec4(pow(clamp(mapped, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0);
   }
@@ -194,17 +199,20 @@ export function createOcean(options: OceanOptions): OceanRig {
       uTime: { value: 0 },
       uNormalMap: { value: options.normalMap ?? fallbackNormal },
       uFoamMap: { value: options.foamMap ?? fallbackFoam },
-      uNormalScale: { value: 0.55 },
+      uNormalScale: { value: 0.85 },
       uFoamStrength: { value: 1 },
-      uAmplitude: { value: options.quality === 'low' ? 0.75 : 1 },
+      uAmplitude: { value: options.quality === 'low' ? 0.8 : 1.15 },
       uSunDir: { value: new THREE.Vector3(options.sunDirection.x, options.sunDirection.y, options.sunDirection.z).normalize() },
       uSunColor: { value: new THREE.Color(0xffd9a0) },
-      uShallow: { value: new THREE.Color(0x63d6c6) },
-      uMid: { value: new THREE.Color(0x1e7fa8) },
-      uDeep: { value: new THREE.Color(0x0d3f6b) },
-      uSky: { value: new THREE.Color(0x6fb0e0) },
-      uHorizon: { value: new THREE.Color(0xe9e0cd) },
-      uFoam: { value: new THREE.Color(0xf3f6f2) },
+      // Batch 21 §4: a real water ramp — turquoise shallows, teal shelf, deep blue offshore — and a
+      // cool haze colour so the horizon never turns into cream.
+      uShallow: { value: new THREE.Color(0x49bfc0) },
+      uMid: { value: new THREE.Color(0x1a7091) },
+      uDeep: { value: new THREE.Color(0x0b3556) },
+      uSky: { value: new THREE.Color(0x5b9fd4) },
+      uHorizon: { value: new THREE.Color(0xa8c6cf) },
+      uHaze: { value: new THREE.Color(0x9fbdc8) },
+      uFoam: { value: new THREE.Color(0xeef6f4) },
       uIsland: { value: packed },
       uIslandCount: { value: islands.length }
     },

@@ -212,6 +212,56 @@ export function buildShop(plan: IslandPlan, materials: BuildingMaterials, qualit
   }
   addBox(group, 1.5, 0.09, 0.1, benchY + 0.44, materials.timber, benchX, halfD - 0.02);
 
+  // Batch 21 §7: market detail that reads from six metres away — a striped valance on the awning, a
+  // chimney, flowering window boxes on both side walls, a hanging corner sign, and crates + a barrel
+  // stacked by the bench. All of it merges into the same static shop mesh.
+  const valanceY = plinth + wallHeight - 0.42;
+  for (let panel = 0; panel < 7; panel += 1) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry((width - 0.5) / 7, 0.24, 0.05), panel % 2 ? materials.cloth : materials.timber);
+    stripe.position.set(-(width - 0.5) / 2 + (width - 0.5) / 14 + panel * ((width - 0.5) / 7), valanceY, halfD + 0.82);
+    stripe.rotation.x = -0.22;
+    stripe.castShadow = true;
+    group.add(stripe);
+  }
+  addBox(group, 0.46, 1.1, 0.46, ridge + 0.2, materials.stone, halfW - 1.1, -halfD + 1.2);
+  addBox(group, 0.62, 0.12, 0.62, ridge + 0.78, materials.stone, halfW - 1.1, -halfD + 1.2);
+  const planterMat = materials.props.wood;
+  const bloomMat = new THREE.MeshStandardMaterial({ color: 0xe98fa6, roughness: 0.7 });
+  const bloomMat2 = new THREE.MeshStandardMaterial({ color: 0xf2c657, roughness: 0.7 });
+  for (const sx of [-1, 1]) {
+    const wallX = sx * (halfW + 0.09);
+    addBox(group, 0.2, 0.18, 1.15, plinth + 1.05, planterMat, wallX, -0.2);
+    for (let bloom = 0; bloom < 4; bloom += 1) {
+      const flower = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 0), bloom % 2 ? bloomMat : bloomMat2);
+      flower.position.set(wallX + sx * 0.05, plinth + 1.22, -0.62 + bloom * 0.28);
+      flower.castShadow = true;
+      group.add(flower);
+    }
+    // A shuttered window above each planter, so the side walls are not blank timber.
+    addBox(group, 0.1, 0.62, 0.78, plinth + 1.86, materials.glass, wallX + sx * 0.02, -0.2);
+    for (const oz of [-0.62, 0.22]) addBox(group, 0.12, 0.66, 0.16, plinth + 1.86, materials.timber, wallX + sx * 0.04, oz);
+  }
+  // Hanging corner sign on a wrought-iron bracket.
+  addBox(group, 0.06, 0.06, 1.0, plinth + wallHeight - 0.16, materials.props.iron, halfW - 0.08, halfD + 0.42);
+  addBox(group, 0.03, 0.34, 0.03, plinth + wallHeight - 0.34, materials.props.iron, halfW - 0.08, halfD + 0.88);
+  const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.5, 0.62), materials.timber);
+  bracket.position.set(halfW - 0.08, plinth + wallHeight - 0.62, halfD + 0.88);
+  bracket.castShadow = true;
+  group.add(bracket);
+  // Crates and a barrel by the bench end.
+  for (let crate = 0; crate < 2; crate += 1) {
+    addBox(group, 0.52, 0.4, 0.52, 0.2 + crate * 0.42, materials.timber, benchX - 1.35, halfD + 0.35 + crate * 0.12);
+  }
+  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.29, 0.62, 12), materials.timber);
+  barrel.position.set(benchX - 1.35, 0.31, halfD - 0.35);
+  barrel.castShadow = true;
+  group.add(barrel);
+  for (const bandY of [0.16, 0.46]) {
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.285, 0.05, 12), materials.props.iron);
+    band.position.set(benchX - 1.35, bandY, halfD - 0.35);
+    group.add(band);
+  }
+
   group.position.set(plan.shop.x, 0, plan.shop.z);
   group.rotation.y = plan.shop.yaw;
   const keeperSpot = new THREE.Vector3(0, plinth, -halfD + 1.15);

@@ -122,18 +122,28 @@ export function grassAtlasCanvas(size = 512): HTMLCanvasElement | undefined {
   if (!ctx) return undefined;
   ctx.clearRect(0, 0, size, size);
   const cell = size / GRASS_VARIANTS;
-  const palette = ['#93cd68', '#a5d97c', '#b7e28f', '#84c55f', '#c9d98a', '#d3c878'];
+  // Batch 21 §5: no straw-yellow blades — a clump of meadow greens with one soft sage accent.
+  const palette = ['#6fae4f', '#7cbb5b', '#8cc768', '#66a44a', '#96c26b', '#a9c273'];
   for (let variant = 0; variant < GRASS_VARIANTS; variant += 1) {
     const random = mulberry32(atlasSeed(variant));
     const x0 = variant * cell;
     const baseX = x0 + cell / 2;
     const baseY = size - 2;
-    const blades = 9 + Math.floor(random() * 5);
+    // A soft dark clump base grounds the blades, so a tuft reads as a bush of grass rather than a
+    // handful of loose spikes catching the light.
+    const baseGlow = ctx.createRadialGradient(baseX, baseY - cell * 0.06, cell * 0.02, baseX, baseY - cell * 0.1, cell * 0.34);
+    baseGlow.addColorStop(0, 'rgba(38,72,32,0.85)');
+    baseGlow.addColorStop(0.55, 'rgba(48,86,38,0.45)');
+    baseGlow.addColorStop(1, 'rgba(48,86,38,0)');
+    ctx.fillStyle = baseGlow;
+    ctx.fillRect(x0, baseY - cell * 0.5, cell, cell * 0.5);
+    const blades = 16 + Math.floor(random() * 7);
     for (let blade = 0; blade < blades; blade += 1) {
-      const spread = (random() - 0.5) * cell * 0.82;
-      const height = size * (0.42 + random() * 0.5);
+      const spread = (random() - 0.5) * cell * 0.86;
+      // Shorter, wider blades: a balanced clump silhouette instead of tall needles.
+      const height = cell * (0.34 + random() * 0.26);
       const lean = spread * (0.5 + random() * 0.5) * 1.6;
-      const width = Math.max(1.4, cell * (0.022 + random() * 0.03));
+      const width = Math.max(2.2, cell * (0.045 + random() * 0.04));
       const colour = palette[Math.floor(random() * palette.length)];
       const shade = 0.82 + random() * 0.3;
       ctx.strokeStyle = colour;
@@ -281,6 +291,7 @@ export function canopyCardGeometry(blobs: CanopyBlob[], seed = 1): THREE.BufferG
   const positions: number[] = [];
   const normals: number[] = [];
   const uvs: number[] = [];
+  const colours: number[] = [];
   const indices: number[] = [];
   const cell = 1 / 2;
   const random = mulberry32(seed * 977 + 13);
@@ -291,40 +302,43 @@ export function canopyCardGeometry(blobs: CanopyBlob[], seed = 1): THREE.BufferG
     const u1 = (variant % 2) * cell + cell - 0.01;
     const v0 = Math.floor(variant / 2) * cell + 0.01;
     const v1 = Math.floor(variant / 2) * cell + cell - 0.01;
-    // Batch 20 §3: leaf clusters now sit *on* the crown surface instead of standing off it. Each card
-    // is a tangent patch a little wider than the blob, bent around the sphere, so the silhouette gets
-    // ragged without the "flattened leaf glued to a ball" look. The card is tilted outward and
-    // downward, the way leaves hang.
-    const patches = 4 + (Math.floor(random() * 3));
+    // Batch 21 §2: the crown is made of overlapping leaf clusters that meet the shell underneath.
+    // Each patch is large enough to bury its own edges inside the crown, tilted outward and downward,
+    // and shaded per vertex (dark underside, lit top) so a cluster reads as a mass of leaves instead
+    // of a flat card stuck to a ball.
+    const patches = 7 + Math.floor(random() * 4);
     for (let card = 0; card < patches; card += 1) {
-      const azimuth = (card / patches) * Math.PI * 2 + random() * 0.7 + index * 0.35;
-      const polar = 0.25 + random() * 1.15; // radians from the top: never straight under the blob
+      const azimuth = (card / patches) * Math.PI * 2 + random() * 0.8 + index * 0.31;
+      const polar = 0.22 + random() * 1.5;
       const dir = new THREE.Vector3(
         Math.sin(polar) * Math.cos(azimuth),
         Math.cos(polar),
         Math.sin(polar) * Math.sin(azimuth)
       ).normalize();
-      const centre = new THREE.Vector3(blob.x, blob.y, blob.z).addScaledVector(dir, blob.r * 0.78);
-      centre.y -= blob.r * 0.06;
-      // Tangent basis, then a small droop so the patch follows the crown's curve.
+      // Sit the patch *inside* the silhouette (0.56 r) so its edges are hidden by the shell.
+      const centre = new THREE.Vector3(blob.x, blob.y, blob.z).addScaledVector(dir, blob.r * 0.56);
+      centre.y -= blob.r * 0.05;
       const tangent = new THREE.Vector3().crossVectors(up, dir);
       if (tangent.lengthSq() < 1e-5) tangent.set(1, 0, 0);
       tangent.normalize();
       const bitangent = new THREE.Vector3().crossVectors(dir, tangent).normalize();
-      const droop = 0.35;
-      const width = blob.r * (0.62 + random() * 0.22);
-      const height = blob.r * (0.5 + random() * 0.18);
+      const droop = 0.45;
+      const width = blob.r * (0.92 + random() * 0.34);
+      const height = blob.r * (0.78 + random() * 0.26);
       const corner = (su: number, sv: number): [number, number, number] => {
         const p = centre.clone()
           .addScaledVector(tangent, su * width)
           .addScaledVector(bitangent, sv * height * Math.cos(droop))
-          .addScaledVector(up, sv * height * Math.sin(droop) * 0.5 + Math.abs(su) * blob.r * 0.12);
+          .addScaledVector(up, sv * height * Math.sin(droop) * 0.6 + Math.abs(su) * blob.r * 0.14);
         return [p.x, p.y, p.z];
       };
       const base = positions.length / 3;
       const corners = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
       corners.forEach(point => positions.push(point[0], point[1], point[2]));
-      for (let vertex = 0; vertex < 4; vertex += 1) normals.push(dir.x * 0.55, dir.y * 0.55 + 0.5, dir.z * 0.55);
+      for (let vertex = 0; vertex < 4; vertex += 1) normals.push(dir.x * 0.5, dir.y * 0.5 + 0.55, dir.z * 0.5);
+      // Vertex tint: a lit top edge and a shaded underside keep the cluster volumetric.
+      const tint = 0.86 + random() * 0.14;
+      colours.push(tint, tint, tint, tint * 0.94, tint * 0.94, tint * 0.94, tint * 0.72, tint * 0.72, tint * 0.72, tint * 0.8, tint * 0.8, tint * 0.8);
       uvs.push(u0, v1, u1, v1, u1, v0, u0, v0);
       indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     }
@@ -333,7 +347,38 @@ export function canopyCardGeometry(blobs: CanopyBlob[], seed = 1): THREE.BufferG
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
   geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
+ * Batch 21 §2 — the inner crown mass.
+ *
+ * Still one cheap geometry per crown, but no longer a sphere: each vertex is pushed in or out by a
+ * continuous noise field of its own direction, so the silhouette is lumpy and the leaf clusters have
+ * something organic to grow out of. Because the field is a function of direction, duplicated vertices
+ * displace identically and the surface stays closed.
+ */
+export function canopyShellGeometry(radius: number, seed = 1): THREE.BufferGeometry {
+  const geometry = new THREE.IcosahedronGeometry(radius, 1);
+  const position = geometry.getAttribute('position') as THREE.BufferAttribute;
+  const point = new THREE.Vector3();
+  for (let i = 0; i < position.count; i += 1) {
+    point.set(position.getX(i), position.getY(i), position.getZ(i));
+    const direction = point.clone().normalize();
+    const noise =
+      Math.sin(direction.x * 5.3 + seed * 0.7) * 0.5 +
+      Math.sin(direction.y * 4.1 - seed * 0.4) * 0.3 +
+      Math.sin(direction.z * 6.2 + seed * 1.3) * 0.4;
+    const scale = 0.86 + (noise + 0.6) * 0.18;
+    point.multiplyScalar(scale);
+    // Flatten the crown slightly and lift the base, the way a leafy crown sits on its branches.
+    point.y = point.y * 0.88 + radius * 0.06;
+    position.setXYZ(i, point.x, point.y, point.z);
+  }
+  geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
   return geometry;
 }
