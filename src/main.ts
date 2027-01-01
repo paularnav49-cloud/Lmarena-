@@ -21,7 +21,7 @@ import { calendarMarkup } from './components/calendar';
 import { closeModal, openModal, toast } from './components/modal';
 import { saveQuality, type Quality } from './features/quality';
 import { homeScreen } from './features/home';
-import { applyHabitEffects, runWorkAction } from './data/world';
+import { applyHabitEffects } from './data/world';
 import { defaultIslandView, islandScreen, islandViewerScreen, gameModeScreen } from './features/island';
 import { habitsScreen, habitForm, type HabitFilter } from './features/habits';
 import { shopScreen, shopPreview, type ShopFilter } from './features/shop';
@@ -301,19 +301,14 @@ async function handleAction(target: HTMLElement): Promise<void> {
       const field = document.querySelector<HTMLInputElement>('#habit-once-date'); if (field) { field.value = date; field.removeAttribute('aria-invalid'); field.removeAttribute('aria-describedby'); }
       document.querySelector('#error-onceDate')?.remove(); refreshCalendar(monthCursor(date), date, 'calendar-date', date); break;
     }
+    // Batch 15: work lives inside the landscape viewer, where the timed interaction and its single
+    // claim happen at the object. The old one-tap payout path is gone on purpose, so any stale
+    // control on this screen only points the player at the island instead of paying out.
     case 'work-plant': case 'work-water': case 'work-harvest': case 'work-collect': case 'work-exchange':
     case 'work-buy': case 'work-craft': case 'work-upgrade': case 'work-transform': case 'work-expedition-start':
-    case 'work-expedition-claim': case 'work-expedition-abandon': case 'work-travel': case 'work-tap': {
-      const action = target.dataset.action === 'work-tap' ? (target.dataset.step ?? '') : (target.dataset.action ?? '').replace(/^work-/, '');
-      if (!action) { toast('This control has no action yet.'); break; }
-      const result = runWorkAction(store.get(), action, {
-        id: target.dataset.id, island: target.dataset.id, kind: target.dataset.id,
-        plot: target.dataset.plot, crop: target.dataset.crop, node: target.dataset.node
-      });
-      if (result.state !== store.get()) { store.update(() => result.state); islandView = { ...islandView, inventoryId: '', placementId: '', moving: false }; }
-      toast(result.message);
+    case 'work-expedition-claim': case 'work-expedition-abandon': case 'work-travel': case 'work-tap':
+      toast('Open View Island and walk to the object to start this activity.');
       break;
-    }
     case 'island-grid': {
       const visible = islandView.grid || Boolean(islandView.inventoryId) || islandView.moving;
       islandView = { ...islandView, grid: !visible, inventoryId: visible ? '' : islandView.inventoryId, moving: visible ? false : islandView.moving }; render(); break;

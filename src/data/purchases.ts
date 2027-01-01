@@ -1,12 +1,12 @@
 import type { AppState, CoinTransaction, PurchaseTransaction } from '../types';
 import { localDate } from './dates';
 import { makeId } from './ids';
-import { shopItem } from './shop';
+import { catalogueItem } from './catalogue';
 
 export const PURCHASE_GUARD_MS = 800;
 
 export function purchaseError(state: AppState, itemId: string, now = new Date(), requestId?: string): string {
-  const item = shopItem(itemId);
+  const item = catalogueItem(itemId);
   if (!item) return 'This item is not available in the catalogue.';
   if (requestId && state.purchases.some(purchase => purchase.requestId === requestId)) return 'This purchase was already recorded.';
   if (item.unique && (state.inventory.some(entry => entry.itemId === itemId) || state.purchases.some(purchase => purchase.itemId === itemId))) return 'You already own this unique item.';
@@ -20,7 +20,7 @@ export function purchaseError(state: AppState, itemId: string, now = new Date(),
 
 export function purchaseItem(state: AppState, itemId: string, now = new Date(), requestId?: string): AppState {
   if (purchaseError(state, itemId, now, requestId)) return state;
-  const item = shopItem(itemId)!;
+  const item = catalogueItem(itemId)!;
   const id = requestId ? `purchase:${requestId}` : `purchase:${makeId()}`;
   if (state.purchases.some(purchase => purchase.id === id) || state.rewards.ledger.some(transaction => transaction.id === id)) return state;
   const balanceAfter = state.rewards.coins - item.price;

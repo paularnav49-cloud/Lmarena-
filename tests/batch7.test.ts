@@ -25,7 +25,7 @@ test('island switching persists independent layouts and names, while decoration 
 });
 test('Batch6 schema-v4 backups migrate forward and keep old starter layout; version-5 backup round-trips worlds',()=>{
  let s=defaultState();s.rewards.coins=2000;s=purchaseItem(s,'pine',new Date('2026-12-10T12:00:00Z'),'legacy-item');s=placeItem(s,s.inventory[0].id,1,0);const old=JSON.parse(JSON.stringify(s));old.version=4;delete old.islands;
- const migrated=sanitizeState(old)!;assert.equal(migrated.version,6);assert.equal(migrated.islands.activeId,'starter');assert.deepEqual(migrated.islands.unlockedIds,['starter']);assert.equal(migrated.island.layout.length,1);assert.equal(migrated.island.layout[0].x,1);
+ const migrated=sanitizeState(old)!;assert.equal(migrated.version,7);assert.equal(migrated.islands.activeId,'starter');assert.deepEqual(migrated.islands.unlockedIds,['starter']);assert.equal(migrated.island.layout.length,1);assert.equal(migrated.island.layout[0].x,1);
  const storage=new MemoryStorage();saveState(s,storage);const unlocked=purchaseIsland({...s,rewards:{...s.rewards,coins:2000}},'forest');const both=selectIsland(unlocked,'forest');saveState(both,storage);const reload=loadState(storage).state;assert.deepEqual(reload.islands.unlockedIds,['starter','forest']);assert.equal(reload.islands.activeId,'forest');assert.equal(reload.islands.layouts.starter.length,1);assert.equal(reload.island.layout.length,0);
 });
 test('island aggregate coin spending survives sanitization without purchase-history records and future habit earnings',()=>{

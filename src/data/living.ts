@@ -20,6 +20,47 @@ export function placePetAt(s:AppState,id:string,x:number,y:number):AppState{if(p
 export function removePet(s:AppState,id:string):AppState{const list=s.pets.placements[s.islands.activeId]??[];if(!list.some(p=>p.petId===id))return s;return {...s,pets:{...s.pets,placements:{...s.pets.placements,[s.islands.activeId]:list.filter(p=>p.petId!==id)}}}}
 export function togglePet(s:AppState,id:string):AppState{const existing=(s.pets.placements[s.islands.activeId]??[]).find(p=>p.petId===id);return existing?removePet(s,id):placePetAt(s,id,5,5)}
 export function upgradeIsland(s:AppState):AppState{const id=s.islands.activeId,level=s.world.upgrades[id]??1,next=level+1,cost=upgradePrice(next);if(level>=5||s.rewards.coins<cost)return s;return {...s,rewards:{...s.rewards,coins:s.rewards.coins-cost,nonLedgerSpend:(s.rewards.nonLedgerSpend??0)+cost},world:{...s.world,upgrades:{...s.world.upgrades,[id]:next}}}}
+/**
+ * Batch 20 §11 — habit-driven island life.
+ *
+ * The island grows prettier the more habits you keep, and it never takes anything away: the level is
+ * derived from *lifetime* completions (a monotonic counter), so a missed day cannot shrink the world.
+ * Nothing is written to the save for this — the number is a pure function of existing state, so old
+ * saves show their real growth the moment they load and no migration is needed.
+ */
+export const VITALITY_MAX = 6;
+
+/** 0..6. 3 completions unlock the first wildflower, 240 unlock the full meadow. */
+export function islandVitality(s: AppState): number {
+  const completions = s.completions.length;
+  if (completions <= 0) return 0;
+  const level = Math.floor(Math.sqrt(completions) / 1.35);
+  return Math.max(0, Math.min(VITALITY_MAX, level));
+}
+
+export interface IslandLife {
+  /** Wildflowers scattered on the grass. */
+  flowers: number;
+  /** Butterflies drifting over the meadow. */
+  butterflies: number;
+  /** Extra shrubs at the island edge. */
+  shrubs: number;
+  /** Whether the far shore gets its blossom arch. */
+  arch: boolean;
+  level: number;
+}
+
+export function islandLife(s: AppState): IslandLife {
+  const level = islandVitality(s);
+  return {
+    level,
+    flowers: level === 0 ? 0 : 4 + level * 4,
+    butterflies: level < 2 ? 0 : Math.min(5, level - 1),
+    shrubs: level < 3 ? 0 : Math.min(6, level - 2),
+    arch: level >= VITALITY_MAX
+  };
+}
+
 // Batch 13: the old time-of-day and weather helpers were deleted with those systems.
 // The world is permanently in daylight, so nothing here reads a clock or a weather value.
 

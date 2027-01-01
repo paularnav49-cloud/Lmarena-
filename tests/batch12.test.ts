@@ -214,7 +214,9 @@ test('dig results and fishing catches are decided when they happen, so restart n
 
 test('market exchanges validate balances and move exact amounts', () => {
   const exchange = EXCHANGES[0];
-  let state = rich();
+  // Batch 15: trading happens at the desert marketplace, on the desert island.
+  const desert = (base: AppState): AppState => ({ ...base, islands: { ...base.islands, unlockedIds: ['starter', 'forest', 'desert'], activeId: 'desert' } });
+  let state = desert(rich());
   assert.equal(runWorkAction(state, 'exchange', { id: exchange.id }, NOW).ok, false);
   state = { ...state, world: { ...state.world, work: { ...work(state), resources: { ...work(state).resources, wheat: 5 } } } };
   const result = runWorkAction(state, 'exchange', { id: exchange.id }, NOW);
@@ -239,7 +241,14 @@ test('market purchases deduct coins through the ledger exactly once', () => {
 
 test('crafting spends resources once and creates one real object', () => {
   const recipe = RECIPES[0];
-  const state = rich();
+  // Batch 15: the forge needs the volcanic island unlocked and a construction hammer.
+  const base = rich();
+  const state: AppState = {
+    ...base,
+    islands: { ...base.islands, unlockedIds: ['starter', 'forest', 'desert', 'snow', 'volcanic'], activeId: 'volcanic' },
+    // Batch 17: the hammer must be in hand, not merely owned, to work the forge.
+    tools: { ...base.tools, owned: { ...base.tools.owned, 'craft.hammer': { id: 'craft.hammer', islandId: 'volcanic', tier: 0, purchasedAt: NOW.toISOString() } }, equipped: { ...base.tools.equipped, craft: 'craft.hammer' } }
+  };
   assert.equal(runWorkAction(state, 'craft', { id: recipe.id }, NOW).ok, false);
   const stocked: AppState = { ...state, world: { ...state.world, work: { ...work(state), resources: { ...work(state).resources, wood: 20, stone: 20 } } } };
   const crafted = runWorkAction(stocked, 'craft', { id: recipe.id }, NOW);
@@ -440,8 +449,9 @@ test('the starter farm keeps six plots on scenery tiles that never collide with 
 
 test('empty work defaults are complete for every balance the UI shows', () => {
   const defaults = emptyWork();
-  assert.deepEqual(Object.keys(defaults.resources).sort(), ['carrot', 'crystal', 'fish', 'pumpkin', 'stone', 'wheat', 'wood']);
-  assert.equal(defaults.energy, 1);
+  // Batch 15: the profession materials are additive; nothing from Batch 12 was removed.
+  assert.deepEqual(Object.keys(defaults.resources).sort(), ['berry', 'branch', 'carrot', 'crystal', 'fish', 'ice', 'ingot', 'ore', 'plank', 'pumpkin', 'sandstone', 'shard', 'stone', 'wheat', 'wood']);
+  assert.equal(defaults.energy, 3);
   assert.equal(defaults.expeditions.length, 0);
   assert.equal(defaultState().world.work.farm.length, 6);
   // the satchel and the island layout can disagree only through repair, which never loses data

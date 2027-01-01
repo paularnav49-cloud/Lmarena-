@@ -6,6 +6,7 @@ import { gameModeScreen, islandScreen } from '../src/features/island';
 import { defaultIslandView } from '../src/features/island';
 import { gameWorkDrawer, nearbyTargets, promptFor, tileToWorld, worldToTile } from '../src/features/gamework';
 import { farmPlots, positionedNodes, plantCrop, waterPlot, work } from '../src/data/world';
+import { nodeWorldPosition } from '../src/data/nodelayout';
 import type { AppState } from '../src/types';
 
 const NOW = new Date('2026-12-30T09:00:00Z');
@@ -62,8 +63,9 @@ test('the work drawer carries every in-world system and no page chrome', () => {
   assert.match(drawer, /data-action="work-plant"/);
   assert.match(drawer, /data-action="work-water"/);
   assert.match(drawer, /data-action="work-harvest"/);
-  assert.match(drawer, /Your satchel/);
-  assert.match(drawer, /Fast travel/);
+  assert.match(drawer, /data-panel="satchel"/, 'the bag is a drawer tab');
+  assert.match(drawer, /data-panel="guide"/, 'the guide panel is part of the drawer');
+  assert.match(drawer, /data-panel="travel"/);
   assert.match(drawer, /data-game-action="work-close"/);
   assert.doesNotMatch(drawer, /<h1/, 'the drawer is an overlay, not a page');
   assert.doesNotMatch(drawer, /data-action="view-island"/);
@@ -125,7 +127,8 @@ test('a ready crop inside arm’s reach offers harvest and the action pays out o
 test('resource nodes only offer a collection while they are ready', () => {
   const forest = { ...state(), islands: { ...state().islands, unlockedIds: ['starter', 'forest'], activeId: 'forest', layouts: { starter: [], forest: [] }, names: { starter: 'Home', forest: 'Forest' } } };
   const node = positionedNodes(forest, 'forest')[0];
-  const spot = tileToWorld(node);
+  // Batch 17: nodes are spread in world metres across the larger island.
+  const spot = nodeWorldPosition(forest, node);
   const ready = promptFor(forest, spot.x, spot.z, NOW);
   assert.equal(ready?.action, 'collect');
   assert.equal(ready?.id, `forest:${node.id}`);
@@ -137,8 +140,9 @@ test('resource nodes only offer a collection while they are ready', () => {
 
 test('the prompt never offers an action for another island’s scenery', () => {
   const starter = state();
-  const forestNode = positionedNodes({ ...starter, islands: { ...starter.islands, unlockedIds: ['starter', 'forest'] } }, 'forest')[0];
-  const spot = tileToWorld(forestNode);
+  const withForest = { ...starter, islands: { ...starter.islands, unlockedIds: ['starter', 'forest'] } };
+  const forestNode = positionedNodes(withForest, 'forest')[0];
+  const spot = nodeWorldPosition(withForest, forestNode);
   assert.notEqual(promptFor(starter, spot.x, spot.z, NOW)?.kind, 'node', 'another island’s nodes are never offered');
 });
 

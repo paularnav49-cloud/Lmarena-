@@ -21,3 +21,5 @@ android/capacitor-cordova-android-plugins/build/
 # Never commit signing keys
 *.jks
 *.keystore
+# Baked material previews (regenerate with npm run bake:materials)
+artifacts/

@@ -107,7 +107,10 @@ test('performance guards exist: adaptive resolution, culling and disposal', () =
   assert.match(game, /rig\.dispose\(\)/, 'the character geometry is disposed on exit');
   assert.match(game, /environment\?\.dispose\(\)/, 'the environment map is disposed on exit');
   assert.match(game, /InstancedMesh/, 'vegetation is instanced into one draw call');
-  // The character is a single shared material, so it cannot explode the draw call count.
-  const player = source('src/features/player.ts');
-  assert.equal((player.match(/new THREE\.MeshPhysicalMaterial/g) ?? []).length, 1);
+  // The character is one skinned mesh with one shared material, so it cannot explode the draw call
+  // count. Batch 19 moved the material into the character module; the player rig re-exports it.
+  const character = source('src/features/character.ts');
+  assert.equal((character.match(/new THREE\.MeshPhysicalMaterial/g) ?? []).length, 1);
+  assert.match(character, /new THREE\.SkinnedMesh\(/, 'the body is one skinned mesh');
+  assert.match(source('src/features/player.ts'), /character\.dispose\(\)/, 'the player disposes the character');
 });
