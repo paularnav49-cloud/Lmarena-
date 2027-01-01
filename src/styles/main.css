@@ -377,6 +377,20 @@ body.is-game-mode{padding:0!important;margin:0;overflow:hidden;background:#0a1a2
 body.is-game-mode .game3d{inset:auto;left:0;top:0;width:100vw;height:100vh;width:100dvw;height:100dvh;margin:0;border-radius:0}
 
 /* Batch 22 §6: bigger hotbar art, lower bar so the character's feet stay visible. */
-.game-slot__icon{font-size:24px}
-.game-slot__icon .tool-glyph{width:26px;height:26px}
-.game-hotbar{bottom:max(10px,env(safe-area-inset-bottom));padding:7px 8px}
+/* Batch 23 §14: the icons were still thumbnails on a phone. Bigger art, a wider slot and the bar a
+   few pixels lower so the character's feet and the place prompt stay clear above it. */
+.game-slot{min-width:76px;max-width:104px;padding:8px 9px}
+.game-slot__icon{font-size:28px}
+.game-slot__icon .tool-glyph{width:30px;height:30px}
+.game-slot__label{font-size:10px;max-width:96px}
+.game-hotbar{bottom:max(6px,env(safe-area-inset-bottom));padding:8px 9px}
+
+/* Batch 23 §12: drawers — tabs wrap instead of clipping, the header sticks while the body scrolls,
+   and the body text is large enough to read on a phone at arm's length. */
+.game-work__tabs{flex-wrap:wrap;overflow:visible;row-gap:6px}
+.game-work__tab{font-size:12px;padding:8px 11px;min-height:38px}
+.game-work__head{position:sticky;top:0;z-index:2;background:#0c1c2e;border-radius:14px 14px 0 0}
+.game-work__body{font-size:13px;line-height:1.45}
+.game-work__body h3{font-size:13px}
+.game-work__body small,.game-work__body .muted{font-size:12px}
+.game-work__body .button{font-size:12px;min-height:38px}

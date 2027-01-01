@@ -123,6 +123,12 @@ export function buildPetModel(id: string, texSize = 256): THREE.Group {
   belly.position.set(0, 0.3, 0.07);
   group.add(belly);
 
+  // A light chest bib lifts the head off the body, which is what made dark features disappear.
+  const bib = sphere(0.15, materials.belly, 12, 9);
+  bib.scale.set(0.9, 0.85, 0.5);
+  bib.position.set(0, 0.5, 0.29);
+  group.add(bib);
+
   const head = sphere(0.22, materials.fur);
   head.position.set(0, 0.63, 0.28);
   group.add(head);
@@ -130,31 +136,55 @@ export function buildPetModel(id: string, texSize = 256): THREE.Group {
   parts.body = body;
 
   const muzzle = sphere(0.11, materials.muzzle, 10, 8);
-  muzzle.scale.set(1, 0.8, 1.15);
-  muzzle.position.set(0, 0.57, 0.44);
+  const longSnout = id === 'dog' || id === 'wolf' || id === 'fox';
+  muzzle.scale.set(longSnout ? 0.9 : 1.05, longSnout ? 0.72 : 0.85, longSnout ? 1.5 : 1.05);
+  muzzle.position.set(0, longSnout ? 0.585 : 0.57, longSnout ? 0.5 : 0.44);
   group.add(muzzle);
 
   const nose = sphere(0.035, materials.dark, 8, 6);
   nose.position.set(0, 0.6, 0.53);
   group.add(nose);
 
+  // Batch 23 §11: species read. Eyes get white sclera around a big dark pupil, and the ears take a
+  // shape from the species — floppy for a dog, round for a bear, pointed for a cat, tall for a rabbit.
+  // A brown companion should never be "dog or bear, unclear".
+  const earStyle: 'floppy' | 'round' | 'pointed' | 'tall' =
+    id === 'rabbit' ? 'tall' : id === 'cat' ? 'pointed' : id === 'bear' || id === 'panda' ? 'round' : id === 'baby-dragon' ? 'pointed' : 'floppy';
   for (const side of [-1, 1]) {
-    const eye = sphere(0.042, materials.eye, 10, 8);
-    eye.position.set(side * 0.095, 0.69, 0.44);
+    const sclera = sphere(0.055, materials.belly, 10, 8);
+    sclera.scale.set(1, 1.1, 0.6);
+    sclera.position.set(side * 0.095, 0.69, 0.43);
+    group.add(sclera);
+    const eye = sphere(0.036, materials.eye, 10, 8);
+    eye.position.set(side * 0.095, 0.688, 0.46);
     group.add(eye);
     // A tiny catchlight makes the eye read as wet without any extra lighting.
-    const catchlight = sphere(0.014, materials.belly, 6, 4);
-    catchlight.position.set(side * 0.11, 0.705, 0.47);
+    const catchlight = sphere(0.012, materials.belly, 6, 4);
+    catchlight.position.set(side * 0.108, 0.702, 0.478);
     group.add(catchlight);
 
-    const ear = new THREE.Mesh(new THREE.ConeGeometry(id === 'rabbit' ? 0.075 : 0.065, id === 'rabbit' ? 0.34 : 0.16, 7), materials.fur);
-    ear.position.set(side * 0.14, id === 'rabbit' ? 0.9 : 0.88, 0.27);
+    let ear: THREE.Mesh;
+    if (earStyle === 'round') {
+      ear = sphere(0.085, materials.fur, 10, 8);
+      ear.scale.set(1, 0.9, 0.55);
+      ear.position.set(side * 0.15, 0.86, 0.26);
+    } else if (earStyle === 'floppy') {
+      ear = sphere(0.075, materials.fur, 10, 8);
+      ear.scale.set(0.7, 1.35, 0.4);
+      ear.position.set(side * 0.19, 0.72, 0.25);
+      ear.rotation.z = side * 0.42;
+    } else {
+      ear = new THREE.Mesh(new THREE.ConeGeometry(earStyle === 'tall' ? 0.075 : 0.062, earStyle === 'tall' ? 0.34 : 0.18, 7), materials.fur);
+      ear.position.set(side * 0.14, earStyle === 'tall' ? 0.9 : 0.88, 0.27);
+    }
     ear.castShadow = true;
     group.add(ear);
     parts.ears.push(ear);
-    const inner = new THREE.Mesh(new THREE.ConeGeometry(id === 'rabbit' ? 0.045 : 0.035, id === 'rabbit' ? 0.24 : 0.1, 6), materials.inner);
-    inner.position.set(side * 0.14, id === 'rabbit' ? 0.89 : 0.875, 0.3);
-    group.add(inner);
+    if (earStyle !== 'floppy') {
+      const inner = new THREE.Mesh(new THREE.ConeGeometry(earStyle === 'tall' ? 0.045 : 0.032, earStyle === 'tall' ? 0.24 : 0.1, 6), materials.inner);
+      inner.position.set(side * 0.14, earStyle === 'tall' ? 0.89 : 0.875, earStyle === 'round' ? 0.33 : 0.3);
+      group.add(inner);
+    }
 
     for (const back of [-1, 1]) {
       const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.07, 0.24, 8), materials.fur);
@@ -164,6 +194,12 @@ export function buildPetModel(id: string, texSize = 256): THREE.Group {
       leg.geometry.translate(0, -0.12, 0);
       leg.position.y = 0.24;
       group.add(leg);
+      // Batch 23 §11: a paw at the bottom of each leg, so the animal visibly stands on the ground and
+      // the paw swings with the stride instead of hovering under it.
+      const paw = sphere(0.068, materials.belly, 9, 7);
+      paw.scale.set(1, 0.7, 1.15);
+      paw.position.y = -0.245;
+      leg.add(paw);
       parts.legs.push({ mesh: leg, back, side });
     }
   }

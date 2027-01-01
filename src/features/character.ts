@@ -432,22 +432,30 @@ function paintBody(profile: CharacterProfile, quality: Quality): { geometry: THR
   // Cheeks and jaw: the wide, soft lower face that makes the head read as chunky.
   builder.sphere(v(0, m.headCentre - headR * 0.20, headR * 0.34), headR * 0.80, skin, radial, Math.max(8, ringCount + 1), 1.06, 0.78, 0.92);
   builder.sphere(v(0, m.headCentre - headR * 0.52, headR * 0.10), headR * 0.62, skinShadow, radial, Math.max(6, ringCount), 1.02, 0.68, 0.94);
-  // Nose.
-  builder.box(v(0, m.headCentre - headR * 0.02, headR * 1.00), v(headR * 0.24, headR * 0.28, headR * 0.20), skin);
+  // Batch 23 §5: the face used to sit *inside* the head sphere — the eye whites, iris, pupil, brows
+  // and mouth were all behind the skin surface, so the character read as a blank ball. Every feature
+  // now sits on or proud of the skull, with a dark lash bar and a lit catchlight so it reads at 3 m.
+  builder.box(v(0, m.headCentre - headR * 0.02, headR * 1.04), v(headR * 0.22, headR * 0.26, headR * 0.22), skin);
   const eyeY = m.headCentre + headR * 0.10;
-  const eyeZ = headR * 0.84;
+  const eyeZ = headR * 1.00;
   for (const side of [1, -1] as const) {
-    // Eye white, iris, pupil.
-    builder.sphere(v(side * headR * 0.40, eyeY, eyeZ), headR * 0.205, new THREE.Color(0xf7f2ea), 10, 8, 1.0, 1.15, 0.52);
-    builder.sphere(v(side * headR * 0.42, eyeY, eyeZ + headR * 0.10), headR * 0.108, new THREE.Color(0x2c3644), 8, 6, 1.0, 1.0, 0.7);
-    builder.sphere(v(side * headR * 0.43, eyeY, eyeZ + headR * 0.15), headR * 0.048, new THREE.Color(0x0b0e12), 6, 5, 1.0, 1.0, 0.6);
-    // Brow bar.
-    builder.box(v(side * headR * 0.40, eyeY + headR * 0.30, eyeZ), v(headR * 0.33, headR * 0.072, headR * 0.10), hairColour);
+    // Eye socket shadow keeps the white from merging with the skin.
+    builder.sphere(v(side * headR * 0.38, eyeY, eyeZ - headR * 0.10), headR * 0.25, new THREE.Color(0xe2cdb9), 10, 8, 1.0, 1.1, 0.30);
+    // Eye white, iris, pupil. Each is stepped forward so all three are visible from the front.
+    builder.sphere(v(side * headR * 0.38, eyeY, eyeZ), headR * 0.215, new THREE.Color(0xfbf7ee), 10, 8, 1.0, 1.18, 0.46);
+    builder.sphere(v(side * headR * 0.40, eyeY - headR * 0.01, eyeZ + headR * 0.08), headR * 0.118, new THREE.Color(0x2a5a86), 8, 6, 1.0, 1.0, 0.62);
+    builder.sphere(v(side * headR * 0.41, eyeY - headR * 0.01, eyeZ + headR * 0.13), headR * 0.058, new THREE.Color(0x0b0e12), 6, 5, 1.0, 1.0, 0.55);
+    builder.sphere(v(side * headR * 0.44, eyeY + headR * 0.045, eyeZ + headR * 0.16), headR * 0.026, new THREE.Color(0xffffff), 6, 5, 1.0, 1.0, 0.5);
+    // Upper lash line: a thin dark bar across the top of the eye gives it a defined edge.
+    builder.box(v(side * headR * 0.38, eyeY + headR * 0.13, eyeZ + headR * 0.02), v(headR * 0.30, headR * 0.038, headR * 0.10), new THREE.Color(0x2a2320));
+    // Brow bar. Lifted so it does not sit on the lash line.
+    builder.box(v(side * headR * 0.38, eyeY + headR * 0.28, eyeZ - headR * 0.02), v(headR * 0.32, headR * 0.062, headR * 0.12), hairColour);
     // Ear.
     builder.sphere(v(side * headR * 0.92, m.headCentre - headR * 0.04, 0), headR * 0.20, skin, 8, 6, 0.52, 1.0, 0.82);
   }
-  // Mouth line.
-  builder.box(v(0, m.headCentre - headR * 0.36, headR * 0.94), v(headR * 0.28, headR * 0.055, headR * 0.06), new THREE.Color(0x7a433a));
+  // Mouth line. A soft open smile with a darker inner strip, sitting proud of the chin.
+  builder.box(v(0, m.headCentre - headR * 0.36, headR * 0.99), v(headR * 0.30, headR * 0.075, headR * 0.08), new THREE.Color(0x7a433a));
+  builder.box(v(0, m.headCentre - headR * 0.36, headR * 1.02), v(headR * 0.20, headR * 0.030, headR * 0.05), new THREE.Color(0xf0a9a0));
 
   // Hair: a wide cap hugging the skull, a fringe over the brow and a soft tuft on top.
   builder.sphere(v(0, m.headCentre + headR * 0.24, -headR * 0.05), headR * 1.01, hairColour, radial + 2, Math.max(8, ringCount * 2), 1.14, 0.70, 1.03);

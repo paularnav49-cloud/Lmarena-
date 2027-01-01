@@ -183,11 +183,18 @@ export function buildShop(plan: IslandPlan, materials: BuildingMaterials, qualit
   const signMaterial = signTextureMap
     ? new THREE.MeshStandardMaterial({ map: signTextureMap, roughness: 0.72 })
     : new THREE.MeshStandardMaterial({ color: palette.timber, roughness: 0.72 });
-  const sign = new THREE.Mesh(new THREE.BoxGeometry(signWidth, 0.66, 0.08), signMaterial);
-  sign.position.set(0, plinth + wallHeight - 0.05, halfD + 0.02);
+  // Batch 23 §7: the awning used to hang right in front of the sign and cut the name in half. The
+  // board now hangs from the awning's own bar, in front of it, so it reads from the approach path.
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(signWidth, 0.7, 0.09), signMaterial);
+  sign.position.set(0, plinth + wallHeight - 0.62, halfD + 1.12);
   sign.castShadow = true;
   group.add(sign);
-  addBox(group, signWidth + 0.16, 0.08, 0.14, plinth + wallHeight + 0.3, materials.timber, 0, halfD + 0.02);
+  for (const sx of [-1, 1]) {
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.34, 5), materials.props.iron);
+    chain.position.set(sx * signWidth * 0.4, plinth + wallHeight - 0.22, halfD + 1.12);
+    group.add(chain);
+  }
+  addBox(group, signWidth + 0.16, 0.08, 0.14, plinth + wallHeight - 0.05, materials.timber, 0, halfD + 1.12);
 
   // Warm lanterns flanking the counter.
   for (const sx of [-1, 1]) {
@@ -260,6 +267,32 @@ export function buildShop(plan: IslandPlan, materials: BuildingMaterials, qualit
     const band = new THREE.Mesh(new THREE.CylinderGeometry(0.285, 0.285, 0.05, 12), materials.props.iron);
     band.position.set(benchX - 1.35, bandY, halfD - 0.35);
     group.add(band);
+  }
+
+  // Batch 23 §7: a real plank floor. Without one the player saw the terrain (and, with the sea behind
+  // it, the floor read as water). Warm interior panels keep the keeper from disappearing into shadow.
+  const plankWidth = 0.44;
+  const plankCount = Math.ceil((width - 0.3) / plankWidth);
+  for (let index = 0; index < plankCount; index += 1) {
+    const plank = new THREE.Mesh(new THREE.BoxGeometry(plankWidth - 0.03, 0.06, depth - 0.3), materials.timber);
+    plank.position.set(-halfW + 0.22 + index * plankWidth + plankWidth / 2, plinth + 0.03, 0);
+    plank.receiveShadow = true;
+    group.add(plank);
+  }
+  addBox(group, width - 0.2, 0.1, 0.12, plinth + 0.09, materials.timber, 0, halfD - 0.24);
+  // Two warm wall lamps behind the counter plus a lit shelf strip.
+  for (const sx of [-1, 1]) {
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.22, 0.1), materials.glow);
+    lamp.position.set(sx * (halfW - 0.6), plinth + 2.05, -halfD + 0.22);
+    group.add(lamp);
+  }
+  addBox(group, width - 1.1, 0.05, 0.08, plinth + 1.62, materials.glow, 0, -halfD + 0.6);
+  // Bigger goods on the counter: at the old 0.2 m scale they were unidentifiable.
+  for (let i = 0; i < 2; i += 1) {
+    const prop = buildMerchandise(merchandise[(i + 1) % merchandise.length], seed + i + 61, propSet);
+    prop.position.set(-1.2 + i * 2.35, counterHeight + 0.07, halfD - 0.52);
+    prop.scale.setScalar(1.45);
+    group.add(prop);
   }
 
   group.position.set(plan.shop.x, 0, plan.shop.z);

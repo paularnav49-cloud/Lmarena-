@@ -236,5 +236,6 @@ test('every tool slot has a vector glyph, so no phone shows tofu', () => {
   assert.match(work, /const toolObjectIcon = \(url: string, slot: SkillSlot/, 'tool rows use the glyph fallback');
   assert.doesNotMatch(work, /toolById\(tool\.id\)\?\.icon \?\? '🔧'/, 'the wrench emoji fallback is gone');
   const game = source('src/features/game3d.ts');
-  assert.match(game, /emoji: toolGlyph\(definition\.slot, 22\)/, 'hotbar tool slots use the glyph');
+  // Batch 23 §14: the hotbar glyph grew from 22 to 28 px so it reads at arm's length.
+  assert.match(game, /emoji: toolGlyph\(definition\.slot, 28\)/, 'hotbar tool slots use the glyph');
 });

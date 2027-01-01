@@ -132,10 +132,14 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    let c=grass.clone().lerp(alt,macro*.42);
    c.lerp(dryGrowth,Math.max(0,macro-.62)*1.5);
    c.lerp(rockTint,steep*.4);
-   const shore=1-Math.min(1,Math.max(0,(WALK_RADIUS-r)/2.4));
+   // Batch 23 §2: the grass/sand line is no longer a circle — its width breathes with the angle.
+   const shoreWidth=2.2+1.1*Math.sin(a*4.1+0.6)+0.55*Math.sin(a*9.3+1.9);
+   const shore=1-Math.min(1,Math.max(0,(WALK_RADIUS-r)/Math.max(0.8,shoreWidth)));
    c.lerp(shoreSand,Math.pow(shore,1.4)*.92);
+   // Batch 23 §1: the baked dirt stripe is gone; paths are soft, curved ribbons laid on top. The
+   // terrain keeps only a faint worn tint under them, dithered so no straight edge survives.
    const onPath=theme==='green'&&state.islands.activeId==='starter'&&pathAngle(a)&&r>1.6&&r<WALK_RADIUS-0.9;
-   if(onPath)c=dirt.clone().lerp(grass,.42);
+   if(onPath)c=c.clone().lerp(dirt,.24+0.1*Math.sin(a*31+r*17));
    c=c.clone().multiplyScalar(.97+slope*.07);
    // Baked ambient occlusion: hollows and the drainage ring darken, crests catch the sun.
    const ao=.87+.13*Math.pow(Math.max(0,1-r/WALK_RADIUS),.7);
@@ -152,29 +156,36 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  // can see from the camera: dry sand inland, wet sand at the waterline, with a gentle wash slope.
  const beachInner=WALK_RADIUS*0.84,beachOuter=COAST_RADIUS;
  {
-   const beachRings=9,beachVerts:number[]=[],beachColors:number[]=[],beachIndex:number[]=[];
+   const beachRings=11,beachVerts:number[]=[],beachColors:number[]=[],beachIndex:number[]=[];
    const drySand=new THREE.Color(art.sand),wetSand=new THREE.Color(art.wetSand),edgeSand=new THREE.Color(shade(art.wetSand,-0.1));
+   // Batch 23 §2: the coast is no longer a perfect circle. Both the grass/sand line and the
+   // waterline breathe with the angle, and the beach is wider in some places than others.
+   const beachOuterAt=(a:number)=>COAST_RADIUS*(1+0.05*Math.sin(a*3.3+0.7)+0.025*Math.sin(a*7.7+2.1));
+   const beachInnerAt=(a:number)=>WALK_RADIUS*(0.815+0.038*Math.sin(a*5.3+1.2)+0.02*Math.sin(a*11.1));
    const beachHeight=(r:number,a:number)=>{
      const inner=surface(WALK_RADIUS,a)+0.02;
      const outer=-0.08;
-     const t=Math.min(1,Math.max(0,(r-beachInner)/(beachOuter-beachInner)));
+     const t=Math.min(1,Math.max(0,(r-beachInnerAt(a))/Math.max(0.4,beachOuterAt(a)-beachInnerAt(a))));
      const wash=inner+(outer-inner)*Math.pow(t,0.72);
-     return wash+0.02*Math.sin(a*9+r*1.6)*(1-t);
+     return wash+0.025*Math.sin(a*9+r*1.6)*(1-t)+0.012*Math.sin(a*21+r*4.4)*(1-t);
    };
    for(let ri=0;ri<=beachRings;ri+=1){
-     const t=ri/beachRings,r=beachInner+(beachOuter-beachInner)*t;
+     const t=ri/beachRings;
      for(let si=0;si<ns;si+=1){
-       const a=si/ns*Math.PI*2,px=Math.cos(a)*r,pz=Math.sin(a)*r;
-       beachVerts.push(px,beachHeight(r,a),pz);
+       const a=si/ns*Math.PI*2;
+       const inner=beachInnerAt(a),outer=beachOuterAt(a);
+       const radius=inner+(outer-inner)*t;
+       const px=Math.cos(a)*radius,pz=Math.sin(a)*radius;
+       beachVerts.push(px,beachHeight(radius,a),pz);
        // Batch 21 §5: the wet line used to snap in at t>0.72, which drew a pale ring around the
        // whole island. Now the wetness ramps smoothly and is dithered per vertex, so the waterline
        // is an irregular band of damp sand with no visible hoop.
-       const grain=Math.sin(a*11.3+r*7.9)*0.5+Math.sin(a*23.7-r*13.1)*0.3+Math.sin(a*4.1+r*3.3)*0.2;
-       const wet=Math.pow(t,0.72)*(0.94+0.06*grain);
+       const grain=Math.sin(a*11.3+radius*7.9)*0.5+Math.sin(a*23.7-radius*13.1)*0.3+Math.sin(a*4.1+radius*3.3)*0.2;
+       const wet=Math.pow(t,0.72)*(0.9+0.1*grain)+0.06*Math.sin(a*6.1+t*3.4);
        const c=drySand.clone().lerp(wetSand,Math.min(1,Math.max(0,wet)));
        const dampT=Math.min(1,Math.max(0,(t-0.5)/0.5));const damp=dampT*dampT*(3-2*dampT)*(0.45+0.25*grain);
        c.lerp(edgeSand,Math.min(0.8,Math.max(0,damp)));
-       c.multiplyScalar(0.975+0.025*Math.sin(a*5+r*2)+0.012*grain);
+       c.multiplyScalar(0.975+0.025*Math.sin(a*5+radius*2)+0.012*grain);
        beachColors.push(c.r,c.g,c.b);
        if(ri<beachRings){
          const q=ri*ns+si,n=ri*ns+(si+1)%ns,qn=(ri+1)*ns+si,nn=(ri+1)*ns+(si+1)%ns;
@@ -207,8 +218,21 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  if(theme==='volcanic'){
    // Static lava seams: emissive-only material, no light sources and no animation, so they cost nothing per frame.
    const lavaMat=new THREE.MeshBasicMaterial({map:texture('lava',texSize,2)??null,color:0xff7a2a,toneMapped:false});
-   for(let i=0;i<4;i++){const a=i/4*Math.PI*2+0.6,r=5.2+unit(i*3)*3.4;const px=Math.cos(a)*r,pz=Math.sin(a)*r;
-     const patch=new THREE.Mesh(new THREE.CircleGeometry(0.8+unit(i+4)*0.9,14),lavaMat);patch.rotation.x=-Math.PI/2;patch.position.set(px,surfaceAtPoint(px,pz)+0.03,pz);island.add(patch)}
+   // Batch 23 §6: a seam is a cracked basin — raised charred rim, sunken dark floor, glowing core —
+   // instead of a flat orange oval lying on the ground.
+   const charMat=new THREE.MeshStandardMaterial({color:0x2a211d,roughness:.95});
+   for(let i=0;i<4;i+=1){
+     const a=i/4*Math.PI*2+0.6,r=5.2+unit(i*3)*3.4;
+     const px=Math.cos(a)*r,pz=Math.sin(a)*r;
+     const size=0.8+unit(i+4)*0.9;
+     const y=surfaceAtPoint(px,pz);
+     const rim=new THREE.Mesh(new THREE.TorusGeometry(size,0.075+size*0.035,6,20),charMat);
+     rim.rotation.x=Math.PI/2;rim.position.set(px,y+0.055,pz);rim.castShadow=true;island.add(rim);
+     const basin=new THREE.Mesh(new THREE.CircleGeometry(size*0.99,18),charMat);
+     basin.rotation.x=-Math.PI/2;basin.position.set(px,y+0.012,pz);island.add(basin);
+     const patch=new THREE.Mesh(new THREE.CircleGeometry(size*0.7,16),lavaMat);
+     patch.rotation.x=-Math.PI/2;patch.position.set(px,y+0.05,pz);island.add(patch);
+   }
  }
  if(theme==='crystal'){
    const crystalMat=new THREE.MeshPhysicalMaterial({map:texture('crystal',texSize,1)??null,color:0xa98ef0,roughness:.16,metalness:.05,clearcoat:.85,clearcoatRoughness:.1,envMapIntensity:1.6,transparent:true,opacity:.92});
@@ -251,17 +275,78 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  document.body.classList.add('is-game-mode');
  const bgPalette:Record<string,number>=Object.fromEntries(Object.entries(THEMES).map(([id,recipe])=>[id,recipe.land]));
  const bgLeaf=new THREE.MeshStandardMaterial({color:themeArt('green').foliageDeep,roughness:.95}),bgWood=new THREE.MeshStandardMaterial({color:themeArt('green').trunk,roughness:.9});
+ // Batch 23 §4: neighbour islands used to be smooth discs with three cone trees — from a bridge they
+ // read as pale stacked plates. Each one now gets an irregular coast, hills, a sand band, rocks, real
+ // tree silhouettes and a landmark you can navigate by.
  for(const bg of backgroundIslands(state)){
    const group=new THREE.Group();group.position.set(bg.offset.x,0,bg.offset.z);
-   const bgArt=themeArt(bg.theme);const color=new THREE.Color(bgPalette[bg.theme]??bgPalette.green);if(bg.locked)color.multiplyScalar(.88);
-   const base=new THREE.Mesh(new THREE.CylinderGeometry(ISLAND_RADIUS,COAST_SKIRT_RADIUS+0.85,2.5,36,1),new THREE.MeshStandardMaterial({color:color.clone().multiplyScalar(.72),roughness:.96}));base.position.y=-1.15;group.add(base);
-   const rings=14,sectors=40,verts:number[]=[],colors:number[]=[],index:number[]=[];const grass=color,alt=new THREE.Color(bgArt.landAlt);
-   for(let ri=0;ri<=rings;ri++){const r=WALK_RADIUS*ri/rings;for(let si=0;si<sectors;si++){const a=si/sectors*Math.PI*2,px=Math.cos(a)*r,pz=Math.sin(a)*r,py=terrainHeight(r,a);verts.push(px,py,pz);const c=ri>=rings-1?grass.clone().multiplyScalar(.88):(Math.sin(r*2+a*7)>.45?alt:grass);colors.push(c.r,c.g,c.b);if(ri<rings){const q=ri*sectors+si,n=ri*sectors+(si+1)%sectors,qn=(ri+1)*sectors+si,nn=(ri+1)*sectors+(si+1)%sectors;index.push(q,n,qn,n,nn,qn)}}}
-   const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));geo.setIndex(index);geo.computeVertexNormals();
-   const land=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.95,flatShading:true}));land.receiveShadow=true;group.add(land);
-   const coast=new THREE.Mesh(new THREE.CylinderGeometry(COAST_RADIUS,COAST_SKIRT_RADIUS,.38,36,1),new THREE.MeshStandardMaterial({color:0xd8c58c,roughness:1}));coast.position.y=-.05;group.add(coast);
-   if(!bg.locked){const spots=[[-5,3],[-2,6],[3,5],[5,-2],[-4,-4],[1,-6]];for(const [sx,sz] of spots){const r=Math.hypot(sx,sz),a=Math.atan2(sz,sx),y=terrainHeight(r,a);const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.13,.2,1.1,6),bgWood);trunk.position.set(sx,y+.5,sz);group.add(trunk);const crown=new THREE.Mesh(new THREE.ConeGeometry(.7,1.5,6),bgLeaf);crown.position.set(sx,y+1.4,sz);group.add(crown)}}
-   else{const marker=new THREE.Mesh(new THREE.TorusGeometry(.8,.09,6,18),new THREE.MeshStandardMaterial({color:0xffd36e,emissive:new THREE.Color(0x3a2a00),roughness:.6}));marker.position.set(0,2.4,0);marker.rotation.x=Math.PI/2;group.add(marker)}
+   const bgArt=themeArt(bg.theme);const color=new THREE.Color(bgPalette[bg.theme]??bgPalette.green);if(bg.locked)color.multiplyScalar(.9);
+   const phase=unit(bg.offset.x*0.37+bg.offset.z*0.11)*Math.PI*2;
+   const coastRadius=(a:number)=>WALK_RADIUS*(1+0.07*Math.sin(a*3+phase)+0.035*Math.sin(a*7+phase*1.7)+0.02*Math.sin(a*13));
+   const hillHeight=(r:number,a:number)=>terrainHeight(r,a)*(1+0.45*Math.sin(a*2+phase)*Math.min(1,r/WALK_RADIUS));
+   const sand=new THREE.Color(bgArt.sand??0xd8c58c);
+   const base=new THREE.Mesh(new THREE.CylinderGeometry(ISLAND_RADIUS,COAST_SKIRT_RADIUS+0.85,2.8,36,1),new THREE.MeshStandardMaterial({color:color.clone().multiplyScalar(.7),roughness:.96}));
+   base.position.y=-1.35;group.add(base);
+   const rings=18,sectors=52,verts:number[]=[],cols:number[]=[],index:number[]=[];const grass=color,alt=new THREE.Color(bgArt.landAlt);
+   for(let ri=0;ri<=rings;ri+=1){
+     const t=ri/rings;
+     for(let si=0;si<sectors;si+=1){
+       const a=si/sectors*Math.PI*2;
+       const r=coastRadius(a)*t;
+       const py=hillHeight(r*(ri===rings?0.999:1),a);
+       verts.push(Math.cos(a)*r,py,Math.sin(a)*r);
+       // Grass inland, a sand band at the coast, and a darker rim so the silhouette has an edge.
+       let c=Math.sin(r*2+a*7+phase)>.45?alt.clone():grass.clone();
+       const beach=Math.max(0,(r-coastRadius(a)*0.84)/(coastRadius(a)*0.16));
+       if(beach>0)c.lerp(sand,Math.min(1,beach*1.2));
+       if(t>0.97)c.multiplyScalar(.86);
+       cols.push(c.r,c.g,c.b);
+       if(ri<rings){const q=ri*sectors+si,n=ri*sectors+(si+1)%sectors,qn=(ri+1)*sectors+si,nn=(ri+1)*sectors+(si+1)%sectors;index.push(q,n,qn,n,nn,qn)}
+     }
+   }
+   const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));geo.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));geo.setIndex(index);geo.computeVertexNormals();
+   const land=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.95,flatShading:true}));land.receiveShadow=true;land.castShadow=true;group.add(land);
+   // A skirt under the coast hides the cliff edge from a low camera.
+   const skirt=new THREE.Mesh(new THREE.CylinderGeometry(WALK_RADIUS*0.99,COAST_SKIRT_RADIUS+0.6,1.9,40,1),new THREE.MeshStandardMaterial({color:sand.clone().multiplyScalar(.82),roughness:1}));
+   skirt.position.y=-0.9;group.add(skirt);
+   if(!bg.locked){
+     const treeSpots=[[-5.2,2.4],[-2.6,5.4],[0.6,4.6],[3.4,4.2],[5.2,-1.2],[3.2,-4.4],[-1.4,-5.2],[-4.6,-3.2],[1.8,0.6],[-0.8,-2.2]];
+     treeSpots.forEach(([sx,sz],index)=>{
+       const r=Math.hypot(sx,sz),a=Math.atan2(sz,sx);const y=hillHeight(r,a);
+       const tall=0.8+unit(index*3.7+bg.offset.x)*0.6;
+       const trunk=new THREE.Mesh(new THREE.CylinderGeometry(0.11*tall,0.19*tall,1.5*tall,6),bgWood);
+       trunk.position.set(sx,y+0.72*tall,sz);trunk.castShadow=true;group.add(trunk);
+       if(index%3===1){
+         // A conifer silhouette among the round ones.
+         for(let tier=0;tier<3;tier+=1){
+           const cone=new THREE.Mesh(new THREE.ConeGeometry((0.85-0.2*tier)*tall,(0.95-0.15*tier)*tall,7),bgLeaf);
+           cone.position.set(sx,y+(1.35+tier*0.5)*tall,sz);cone.castShadow=true;group.add(cone);
+         }
+       }else{
+         const crown=new THREE.Mesh(new THREE.IcosahedronGeometry(0.72*tall,1),bgLeaf);
+         crown.position.set(sx,y+1.85*tall,sz);crown.scale.y=0.86;crown.castShadow=true;group.add(crown);
+         const second=new THREE.Mesh(new THREE.IcosahedronGeometry(0.46*tall,1),bgLeaf);
+         second.position.set(sx+0.45*tall,y+1.35*tall,sz-0.2*tall);group.add(second);
+       }
+     });
+     // Coastal rocks break up the waterline.
+     for(let rock=0;rock<6;rock+=1){
+       const a=phase+rock*1.05,r=coastRadius(a)*0.93;
+       const stone=new THREE.Mesh(irregularRockGeometry(0.22+unit(rock+bg.offset.x)*0.26,rock+11,0),sharedStone);
+       stone.position.set(Math.cos(a)*r,-0.02+0.1,Math.sin(a)*r);stone.castShadow=true;group.add(stone);
+     }
+     // A landmark: a small house with a red roof, so islands are distinguishable from a distance.
+     const lx=1.6, lz=-1.4;
+     const houseY=hillHeight(Math.hypot(lx,lz),Math.atan2(lz,lx));
+     const houseBody=new THREE.Mesh(new THREE.BoxGeometry(1.5,1.0,1.3),new THREE.MeshStandardMaterial({color:0xf0e2c6,roughness:.9}));
+     houseBody.position.set(lx,houseY+0.5,lz);houseBody.castShadow=true;group.add(houseBody);
+     const roof=new THREE.Mesh(new THREE.ConeGeometry(1.25,0.85,4),new THREE.MeshStandardMaterial({color:0xa8483a,roughness:.85}));
+     roof.position.set(lx,houseY+1.42,lz);roof.rotation.y=Math.PI/4;roof.castShadow=true;group.add(roof);
+   }
+   else{
+     const marker=new THREE.Mesh(new THREE.TorusGeometry(.8,.09,6,18),new THREE.MeshStandardMaterial({color:0xffd36e,emissive:new THREE.Color(0x3a2a00),roughness:.6}));
+     marker.position.set(0,2.4,0);marker.rotation.x=Math.PI/2;group.add(marker);
+   }
    decorBatch.add(group);
  }
  const bridgesNow=bridgesFrom(state);
@@ -327,15 +412,53 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  const surfaceAt=(px:number,pz:number)=>surfaceAtPoint(px,pz);
  const tileSpot=(tx:number,ty:number)=>{const px=(tx-3.5)*1.25,pz=(ty-3.5)*1.25;return {px,pz,y:surfaceAt(px,pz)}};
  const sprout=new THREE.MeshStandardMaterial({color:0x74b95e,roughness:.9}),gold=new THREE.MeshStandardMaterial({color:0xe0b83f,roughness:.85,emissive:new THREE.Color(0x3a2a00)}),carrotMat=new THREE.MeshStandardMaterial({color:0xd9782f,roughness:.85}),pumpkinMat=new THREE.MeshStandardMaterial({color:0xdd7a2c,roughness:.85});
- for(const plot of farmPlots(state,state.islands.activeId)){const {px,pz,y}=tileSpot(plot.x,plot.y);const group=new THREE.Group();const bedRadius=PLOT.diameter/2;const bed=new THREE.Mesh(new THREE.CylinderGeometry(bedRadius,bedRadius+0.06,PLOT.soilDepth,22),soilMat);bed.position.y=PLOT.soilDepth/2-0.02;bed.receiveShadow=true;group.add(bed);
+ for(const plot of farmPlots(state,state.islands.activeId)){const {px,pz,y}=tileSpot(plot.x,plot.y);const group=new THREE.Group();const bedRadius=PLOT.diameter/2;
+ // Batch 23 §5: a square raised bed with four soil ridges separated by sunk furrows, framed in timber.
+ // The old round cylinder read as a brown blob from any distance.
+ const bedFrame=new THREE.Mesh(new THREE.BoxGeometry(bedRadius*2.04,PLOT.soilDepth+0.06,bedRadius*2.04),soilMat);
+ bedFrame.position.y=(PLOT.soilDepth+0.06)/2-0.03;bedFrame.receiveShadow=true;group.add(bedFrame);
+ for(let ridge=0;ridge<4;ridge+=1){
+   const ridgeZ=-bedRadius*0.72+ridge*(bedRadius*0.48);
+   const row=new THREE.Mesh(new THREE.BoxGeometry(bedRadius*1.78,0.075,bedRadius*0.30),soilMat);
+   row.position.set(0,PLOT.soilDepth+0.02,ridgeZ);row.castShadow=true;group.add(row);
+   const furrow=new THREE.Mesh(new THREE.BoxGeometry(bedRadius*1.72,0.035,bedRadius*0.12),new THREE.MeshStandardMaterial({color:0x4a3626,roughness:1}));
+   furrow.position.set(0,PLOT.soilDepth+0.012,ridgeZ+bedRadius*0.22);group.add(furrow);
+ }
+ for(const side of [-1,1]){
+   const edge=new THREE.Mesh(new THREE.BoxGeometry(bedRadius*2.12,0.09,0.075),trimMat);
+   edge.position.set(0,PLOT.soilDepth+0.05,side*bedRadius*1.02);edge.castShadow=true;group.add(edge);
+   const edge2=new THREE.Mesh(new THREE.BoxGeometry(0.075,0.09,bedRadius*2.12),trimMat);
+   edge2.position.set(side*bedRadius*1.02,PLOT.soilDepth+0.05,0);edge2.castShadow=true;group.add(edge2);
+ }
    const rim=new THREE.Mesh(new THREE.TorusGeometry(bedRadius+0.02,0.05,6,24),trimMat);rim.rotation.x=Math.PI/2;rim.position.y=0.02;group.add(rim);
-   for(let f=0;f<4;f++){const furrow=new THREE.Mesh(new THREE.BoxGeometry(bedRadius*1.7,0.03,0.07),soilMat);furrow.position.set(0,PLOT.soilDepth+.01,-bedRadius*0.55+f*(bedRadius*0.36));group.add(furrow)}const status=cropState(plot);if(plot.crop&&status.state!=='empty'){const ripe=status.state==='ready';const material=plot.crop==='carrot'?carrotMat:plot.crop==='pumpkin'?pumpkinMat:ripe?gold:sprout;const count=ripe?5:Math.max(1,status.stage+1);for(let i=0;i<count;i++){const angle=i/count*Math.PI*2,radius=.24;const stalk=new THREE.Mesh(new THREE.ConeGeometry((plot.crop==='pumpkin'?.11:.06)*1.35,(ripe?.62:.3+status.stage*.08)*1.35,6),material);stalk.position.set(Math.cos(angle)*radius*1.6,(ripe?.42:.2+status.stage*.06),Math.sin(angle)*radius*1.6);stalk.castShadow=true;group.add(stalk)}}mergeStaticMeshes(group);group.position.set(px,y+.02,pz);group.userData.workKey=`plot:${plot.id}`;group.userData.workX=px;group.userData.workZ=pz;workGroups.push(group);island.add(group);solids.push({x:px,z:pz,r:bedRadius*0.75});}
+   const status=cropState(plot);
+   if(plot.crop&&status.state!=='empty'){
+     const ripe=status.state==='ready';
+     const material=plot.crop==='carrot'?carrotMat:plot.crop==='pumpkin'?pumpkinMat:ripe?gold:sprout;
+     const count=ripe?8:Math.max(2,status.stage+2);
+     // Crops grow in the ridges, not in a ring, so the bed reads as a planted row.
+     for(let i=0;i<count;i+=1){
+       const ridgeIndex=i%4,along=Math.floor(i/4)%2;
+       const x=along===0?-bedRadius*0.34:bedRadius*0.34;
+       const z=-bedRadius*0.72+ridgeIndex*(bedRadius*0.48);
+       const stalk=new THREE.Mesh(new THREE.ConeGeometry((plot.crop==='pumpkin'?.11:.06)*1.35,(ripe?.62:.3+status.stage*.08)*1.35,6),material);
+       stalk.position.set(x,(ripe?.42:.2+status.stage*.06)+0.06,z);stalk.castShadow=true;group.add(stalk);
+     }
+   }mergeStaticMeshes(group);group.position.set(px,y+.02,pz);group.userData.workKey=`plot:${plot.id}`;group.userData.workX=px;group.userData.workZ=pz;workGroups.push(group);island.add(group);solids.push({x:px,z:pz,r:bedRadius*0.75});}
  const nodeGeometry={tree:new THREE.CylinderGeometry(.14,.2,1.3,7),deposit:new THREE.IcosahedronGeometry(.5,0),crystal:new THREE.OctahedronGeometry(.42,0),hole:new THREE.CircleGeometry(.55,16),dig:new THREE.SphereGeometry(.42,9,6)};
  for(const node of positionedNodes(state, state.islands.activeId)){const nodeSpot=nodeWorldPosition(state,node);const px=nodeSpot.x,pz=nodeSpot.z,y=surfaceAtPoint(px,pz);const status=nodeState(state,node);const group=new THREE.Group();group.userData.workKey=`${node.islandId}:${node.id}`;group.userData.workX=px;group.userData.workZ=pz;workGroups.push(group);
    if(node.kind==='tree'){if(status.ready){group.add(buildTree(node.id.length*7+3,2.5,0.16,quality==='low'?0:1));const band=new THREE.Mesh(new THREE.CylinderGeometry(.155,.17,.16,8),gold);band.position.y=.55;group.add(band)}else{const stump=new THREE.Mesh(new THREE.CylinderGeometry(.17,.21,.34,7),sharedWood);stump.position.y=.17;group.add(stump)}}
    else if(node.kind==='deposit'){const rock=new THREE.Mesh(nodeGeometry.deposit,sharedStone);rock.scale.set(1,.72,1);rock.position.y=.3;group.add(rock);if(status.ready){const vein=new THREE.Mesh(new THREE.IcosahedronGeometry(.17,0),gold);vein.position.set(.24,.34,.12);group.add(vein)}}
    else if(node.kind==='crystal'){const glow=new THREE.MeshStandardMaterial({color:0x9fd8ff,emissive:new THREE.Color(0x2b4f8a),emissiveIntensity:.9,roughness:.25});for(let i=0;i<3;i++){const shard=new THREE.Mesh(nodeGeometry.crystal,glow);shard.position.set((i-1)*.24,.34+ i*.06,(i%2)*.12);shard.rotation.y=i*.7;group.add(shard)}}
-   else if(node.kind==='hole'){const ice=new THREE.Mesh(nodeGeometry.hole,new THREE.MeshStandardMaterial({color:status.ready?0x1f3f55:0x6f8fa3,roughness:.6}));ice.rotation.x=-Math.PI/2;ice.position.y=.04;group.add(ice)}
+   else if(node.kind==='hole'){
+     // Batch 23 §6: a drilled hole has a snow rim, a shadowed shaft and open water at the bottom.
+     const rim=new THREE.Mesh(new THREE.TorusGeometry(0.52,0.075,7,20),new THREE.MeshStandardMaterial({color:0xf2f7f8,roughness:.9}));
+     rim.rotation.x=Math.PI/2;rim.position.y=0.05;rim.castShadow=true;group.add(rim);
+     const shaft=new THREE.Mesh(new THREE.CylinderGeometry(0.47,0.40,0.34,18),new THREE.MeshStandardMaterial({color:0x27455a,roughness:.85}));
+     shaft.position.y=-0.12;group.add(shaft);
+     const ice=new THREE.Mesh(nodeGeometry.hole,new THREE.MeshStandardMaterial({color:status.ready?0x123246:0x7fa7ba,roughness:.4,metalness:.1}));
+     ice.rotation.x=-Math.PI/2;ice.position.y=-0.26;group.add(ice);
+   }
    else if(node.kind==='branch'){for(let i=0;i<3;i++){const stick=new THREE.Mesh(new THREE.CylinderGeometry(.035,.045,.9,5),sharedWood);stick.rotation.z=Math.PI/2.4;stick.rotation.y=i*1.1;stick.position.set(Math.cos(i*2.1)*.12,.1+i*.05,Math.sin(i*2.1)*.12);stick.castShadow=true;group.add(stick)}if(status.ready){const leaf=new THREE.Mesh(new THREE.IcosahedronGeometry(.14,0),sharedLeaf);leaf.position.set(.2,.12,-.1);group.add(leaf)}}
    else if(node.kind==='bush'){const bush=new THREE.Mesh(new THREE.IcosahedronGeometry(.46,1),sharedLeaf);bush.scale.set(1.1,.8,1.1);bush.position.y=.4;bush.castShadow=true;group.add(bush);if(status.ready){const berryMat=new THREE.MeshStandardMaterial({color:0xb63b52,roughness:.5});for(let i=0;i<5;i++){const berry=new THREE.Mesh(new THREE.IcosahedronGeometry(.055,0),berryMat);berry.position.set(Math.cos(i*1.7)*.34,.42+Math.sin(i*2.3)*.16,Math.sin(i*1.7)*.34);group.add(berry)}}}
    else if(node.kind==='vein'){const rock=new THREE.Mesh(nodeGeometry.deposit,sharedStone);rock.scale.set(.9,.6,.9);rock.position.y=.26;group.add(rock);if(status.ready){const ore=new THREE.MeshStandardMaterial({color:0x5b7fb5,metalness:.5,roughness:.4});for(let i=0;i<4;i++){const shard=new THREE.Mesh(new THREE.OctahedronGeometry(.11,0),ore);shard.position.set(Math.cos(i*1.6)*.24,.3+i*.05,Math.sin(i*1.6)*.24);group.add(shard)}}}
@@ -384,6 +507,9 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  const keeperSpot=localToWorld(plan.shop.x,plan.shop.z,plan.shop.yaw,0,shop.keeperSpot.z);
  const keeperNpc=buildNpc('keeper',plan.theme,quality,plan.shop.keeper.length);
  keeperNpc.group.position.set(keeperSpot.x,shopY+0.28,keeperSpot.z);
+ // Batch 23 §13: the keeper stands behind the counter, so a small body radius keeps the player from
+ // clipping through him while still letting them reach the counter.
+ solids.push({x:keeperSpot.x,z:keeperSpot.z,r:.5});
  keeperNpc.group.rotation.y=plan.shop.yaw;
  island.add(keeperNpc.group);
  const shopFront=localToWorld(plan.shop.x,plan.shop.z,plan.shop.yaw,0,2.6);
@@ -402,6 +528,9 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  guideNpc.group.position.set(plan.guide.x,surfaceAtPoint(plan.guide.x,plan.guide.z),plan.guide.z);
  guideNpc.group.rotation.y=plan.guide.yaw;
  island.add(guideNpc.group);
+ // Batch 23 §13: personal space. The guide and the shop keeper are bodies, not signposts — you stop
+ // an arm's length away instead of walking through their chest, which also keeps the prompt readable.
+ solids.push({x:plan.guide.x,z:plan.guide.z,r:.78});
  for(const [object,key] of [[workArea.group,`workarea:${plan.id}`],[guideNpc.group,`guide:${plan.id}`]] as [THREE.Object3D,string][]){
    object.userData.workKey=key;
    object.userData.workX=object===workArea.group?plan.work.x:plan.guide.x;
@@ -412,30 +541,161 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  // Batch 19 §6: the bench beside the shop front is a real seat.
  const seats:Seat[]=[shop.bench];
 
- // Worn paths: centre -> shop, centre -> guide, centre -> every bridge mouth.
- const pathMaterial=new THREE.MeshStandardMaterial({color:theme==='snow'?0xcfd9df:theme==='desert'?0xd9b982:theme==='volcanic'?0x4d423c:0xb59a6d,roughness:.95,transparent:true,opacity:.92,polygonOffset:true,polygonOffsetFactor:-2});
- for(const path of islandPaths(plan.id,bridgesNow.map(bridge=>({x:bridge.ax,z:bridge.az})))){
-   const steps=Math.max(4,Math.round(Math.hypot(path.to.x-path.from.x,path.to.z-path.from.z)/1.6));
-   const dx=path.to.x-path.from.x,dz=path.to.z-path.from.z,length=Math.hypot(dx,dz)||1;
-   const nx=-dz/length, nz=dx/length;
-   const positions:number[]=[],indices:number[]=[];
-   for(let i=0;i<=steps;i+=1){
-     const t=i/steps,width=(path.width/2)*(0.72+0.28*Math.sin(t*Math.PI));
-     const cx=path.from.x+dx*t,cz=path.from.z+dz*t;
-     for(const side of [-1,1]){
-       const px=cx+nx*width*side,pz=cz+nz*width*side;
-       positions.push(px,surfaceAtPoint(px,pz)+0.035,pz);
+ // Batch 23 §1: worn paths. They used to be straight ribbons with a razor edge. Now each path bows,
+ // wanders in width, is layered three times for a soft feathered edge, and drops a few pebbles along it.
+ const pathBase=theme==='snow'?0xcfd9df:theme==='desert'?0xd9b982:theme==='volcanic'?0x4d423c:0xb59a6d;
+ const pathLayers=[{scale:1.34,opacity:0.22,tint:1.06},{scale:1.1,opacity:0.5,tint:0.98},{scale:0.86,opacity:0.95,tint:0.92}];
+ const pebbleSpots:{x:number;z:number;r:number}[]=[];
+ const flowerSpots:{x:number;z:number;scale:number}[]=[];
+ islandPaths(plan.id,bridgesNow.map(bridge=>({x:bridge.ax,z:bridge.az}))).forEach((path,pathIndex)=>{
+   const dx=path.to.x-path.from.x,dz=path.to.z-path.from.z;
+   const length=Math.hypot(dx,dz)||1;
+   const nx=-dz/length,nz=dx/length;
+   // A gentle bow so no path is a ruler-straight line.
+   const bow=(unit(pathIndex*7.3+1.7)-0.5)*Math.min(2.6,length*0.22);
+   const ctrlX=(path.from.x+path.to.x)/2+nx*bow*2,ctrlZ=(path.from.z+path.to.z)/2+nz*bow*2;
+   const pointAt=(t:number)=>({
+     x:(1-t)*(1-t)*path.from.x+2*(1-t)*t*ctrlX+t*t*path.to.x,
+     z:(1-t)*(1-t)*path.from.z+2*(1-t)*t*ctrlZ+t*t*path.to.z
+   });
+   const steps=Math.max(14,Math.round(length/0.55));
+   for(const layer of pathLayers){
+     const positions:number[]=[],colors:number[]=[],indices:number[]=[];
+     const base=new THREE.Color(pathBase).multiplyScalar(layer.tint);
+     for(let i=0;i<=steps;i+=1){
+       const t=i/steps;
+       const here=pointAt(t);
+       const ahead=pointAt(Math.min(1,t+1/steps));
+       const behind=pointAt(Math.max(0,t-1/steps));
+       const tx=ahead.x-behind.x,tz=ahead.z-behind.z;
+       const tl=Math.hypot(tx,tz)||1;
+       const lx=-tz/tl,lz=tx/tl;
+       // Width breathes with noise along the path, and the two sides disagree slightly.
+       const taper=0.62+0.38*Math.sin(t*Math.PI);
+       const wobble=1+0.16*Math.sin(t*9.1+pathIndex*2.1)+0.09*Math.sin(t*23.7+1.3);
+       for(const side of [-1,1]){
+         const width=(path.width/2)*layer.scale*taper*wobble*(1+side*0.05*Math.sin(t*15.3+pathIndex));
+         const px=here.x+lx*width*side,pz=here.z+lz*width*side;
+         positions.push(px,surfaceAtPoint(px,pz)+0.028+0.006*Math.sin(t*17+pathIndex*3),pz);
+         const shade=0.9+0.1*Math.sin(t*21.7+pathIndex+side);
+         colors.push(base.r*shade,base.g*shade,base.b*shade);
+       }
+       if(i<steps){const a=i*2;indices.push(a,a+1,a+2,a+1,a+3,a+2)}
      }
-     if(i<steps){const a=i*2;indices.push(a,a+1,a+2,a+1,a+3,a+2)}
+     const geometry2=new THREE.BufferGeometry();
+     geometry2.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+     geometry2.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+     geometry2.setIndex(indices);geometry2.computeVertexNormals();
+     const material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.97,metalness:0,transparent:layer.opacity<1,opacity:layer.opacity,depthWrite:layer.opacity>0.9,polygonOffset:true,polygonOffsetFactor:-2});
+     const ribbon=new THREE.Mesh(geometry2,material);
+     ribbon.userData.path=true;ribbon.receiveShadow=true;island.add(ribbon);
    }
-   const geometry2=new THREE.BufferGeometry();
-   geometry2.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
-   geometry2.setIndex(indices);
-   geometry2.computeVertexNormals();
-   const ribbon=new THREE.Mesh(geometry2,pathMaterial);
-   ribbon.userData.path=true;
-   ribbon.receiveShadow=true;
-   island.add(ribbon);
+   // Flower clusters beside the path: two or three colours per island, large petals, never blocking it.
+   for(let i=2;i<steps;i+=6){
+     if(unit(i*2.3+pathIndex*7.1)<0.45)continue;
+     const t=i/steps;const here=pointAt(t);
+     const side=unit(i*4.9+pathIndex)>0.5?1:-1;
+     const width=(path.width/2)*(1.5+0.5*unit(i*6.1));
+     flowerSpots.push({x:here.x+nx*width*side,z:here.z+nz*width*side,scale:0.85+unit(i*8.3)*0.5});
+   }
+   // Pebbles along the edges: the path looks trodden rather than painted.
+   for(let i=1;i<steps;i+=4){
+     const t=i/steps;const here=pointAt(t);const width=(path.width/2)*(1.04+0.12*Math.sin(t*9.1));
+     const side=i%8===1?-1:1;
+     const px=here.x+nx*width*side+(unit(i*3.7+pathIndex)-0.5)*0.18;
+     const pz=here.z+nz*width*side+(unit(i*5.1+pathIndex)-0.5)*0.18;
+     pebbleSpots.push({x:px,z:pz,r:0.05+unit(i*7.7+pathIndex)*0.06});
+   }
+ });
+ if(pebbleSpots.length){
+   const pebbleGroup=new THREE.Group();
+   const pebbleMat=new THREE.MeshStandardMaterial({color:shade(art.rock,-0.05),roughness:.95});
+   pebbleSpots.forEach((spot,index)=>{
+     const pebble=new THREE.Mesh(irregularRockGeometry(spot.r,index+31,0),pebbleMat);
+     pebble.position.set(spot.x,surfaceAtPoint(spot.x,spot.z)+spot.r*0.35,spot.z);
+     pebble.scale.y=0.7;pebble.receiveShadow=true;
+     pebbleGroup.add(pebble);
+   });
+   mergeStaticMeshes(pebbleGroup);
+   island.add(pebbleGroup);
+ }
+
+ // Batch 23 §8: planted flowers. Two or three colours per island, big petals, stems with leaves, and
+ // groups beside paths, the shop and the house so the ground reads as a garden rather than plain grass.
+ {
+   const flowerPalettes:Record<string,number[]>={green:[0xf2849f,0xfff2c2,0xf3c451],snow:[0xe4f1f8,0xb9d9ef,0xffffff],desert:[0xf09a45,0xf6d465,0xe2703f],volcanic:[0xff7a45,0xb8442f,0xf2b13a],crystal:[0xb79bf0,0x8fd8e8,0xe7c7f5]};
+   const palette=flowerPalettes[theme]??flowerPalettes.green;
+   for(let i=0;i<10;i+=1){
+     const a=unit(i*3.3+2)*Math.PI*2;
+     const r=3.4+unit(i*5.1)*1.1;
+     flowerSpots.push({x:plan.shop.x+Math.cos(a)*r,z:plan.shop.z+Math.sin(a)*r,scale:0.9+unit(i*2.7)*0.4});
+   }
+   for(let i=0;i<6;i+=1){
+     const a=unit(i*7.1+11)*Math.PI*2;
+     const r=3.0+unit(i*4.3)*0.9;
+     flowerSpots.push({x:Math.cos(a)*r,z:Math.sin(a)*r,scale:0.85+unit(i*6.7)*0.35});
+   }
+   const spots=flowerSpots.filter(spot=>Math.hypot(spot.x,spot.z)>1.4);
+   if(spots.length){
+     const stemGeometry=new THREE.CylinderGeometry(0.008,0.012,0.22,4);stemGeometry.translate(0,0.11,0);
+     const stemMesh=new THREE.InstancedMesh(stemGeometry,new THREE.MeshStandardMaterial({color:0x4c7a3a,roughness:.9}),spots.length);
+     const petalGeometry=mergeGeometryList([
+       new THREE.SphereGeometry(0.062,7,5).scale(1,0.45,1).translate(0,0.25,0),
+       new THREE.SphereGeometry(0.026,6,4).translate(0,0.255,0)
+     ])!;
+     const headMesh=new THREE.InstancedMesh(petalGeometry,new THREE.MeshStandardMaterial({color:0xffffff,roughness:.8}),spots.length);
+     headMesh.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(spots.length*3),3);
+     const dummy=new THREE.Object3D();const colour=new THREE.Color();
+     spots.forEach((spot,index)=>{
+       const y=surfaceAtPoint(spot.x,spot.z)+0.02;
+       dummy.position.set(spot.x,y,spot.z);
+       dummy.rotation.y=unit(index*9.1)*Math.PI*2;
+       dummy.scale.setScalar(spot.scale);
+       dummy.updateMatrix();
+       stemMesh.setMatrixAt(index,dummy.matrix);
+       headMesh.setMatrixAt(index,dummy.matrix);
+       colour.setHex(palette[index%palette.length]);
+       headMesh.setColorAt(index,colour);
+     });
+     stemMesh.instanceMatrix.needsUpdate=true;headMesh.instanceMatrix.needsUpdate=true;
+     if(headMesh.instanceColor)headMesh.instanceColor.needsUpdate=true;
+     stemMesh.castShadow=false;headMesh.castShadow=false;
+     island.add(stemMesh,headMesh);
+   }
+ }
+
+ // Batch 23 §2: a broken foam fringe that follows the irregular coast and drifts. The ocean shader
+ // already tints the shallows, but foam near the sand needs real gaps — this ring supplies them.
+ let coastFoam:THREE.Mesh|undefined;
+ {
+   const foamMap=foamTexture(256);
+   if(foamMap){
+     const texture=foamMap.clone();
+     texture.wrapS=THREE.RepeatWrapping;texture.wrapT=THREE.ClampToEdgeWrapping;
+     texture.repeat.set(14,1);texture.needsUpdate=true;
+     const outerAt=(a:number)=>COAST_RADIUS*(1+0.05*Math.sin(a*3.3+0.7)+0.025*Math.sin(a*7.7+2.1));
+     const segments=72,positions:number[]=[],uvs:number[]=[],indices:number[]=[];
+     for(const band of [0,1]){
+       for(let i=0;i<segments;i+=1){
+         const a=i/segments*Math.PI*2;
+         const radius=outerAt(a)+(band===0?-0.35:1.15+0.35*Math.sin(a*9.1));
+         positions.push(Math.cos(a)*radius,-0.03+band*0.01,Math.sin(a)*radius);
+         uvs.push(i/segments,band);
+       }
+     }
+     for(let i=0;i<segments;i+=1){
+       const n=(i+1)%segments;
+       indices.push(i,n,segments+i,n,segments+n,segments+i);
+     }
+     const geometry=new THREE.BufferGeometry();
+     geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));
+     geometry.setAttribute('uv',new THREE.Float32BufferAttribute(uvs,2));
+     geometry.setIndex(indices);
+     const material=new THREE.MeshBasicMaterial({map:texture,transparent:true,opacity:.62,depthWrite:false,side:THREE.DoubleSide,color:0xf5fbf7});
+     coastFoam=new THREE.Mesh(geometry,material);
+     coastFoam.name='coast-foam';coastFoam.renderOrder=1;
+     island.add(coastFoam);
+   }
  }
 
  // Batch 18: one shared alpha-tested leaf-card material for every canopy card mesh.
@@ -454,8 +714,106 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
   * trunk is sized so its top sits 25 % into the canopy volume — no gap, no floating crown, one
   * group, and the trunk is sunk 5 cm into the ground so the island surface never shows daylight.
   */
- function buildTree(seed:number,height:number,trunkR:number,detail:number):THREE.Group{
+ // Batch 23 §3: island-specific trees. One green broadleaf on every island was the whole tree line;
+ // now snow gets snow-capped conifers, desert gets palms, volcanic gets scorched snags with embers and
+ // crystal gets shard trees, and even a green island mixes in a conifer.
+ const snowCapMat=new THREE.MeshStandardMaterial({color:0xf1f7f8,roughness:.92,metalness:0});
+ const emberMat=new THREE.MeshStandardMaterial({color:0x2f2622,roughness:.94,metalness:0});
+ const emberGlowMat=new THREE.MeshBasicMaterial({color:0xff7a35,toneMapped:false});
+ const shardMat=new THREE.MeshStandardMaterial({color:0x8f7bd8,roughness:.35,metalness:.1,emissive:new THREE.Color(0x2a1c4d),emissiveIntensity:.7});
+ type TreeStyle='broadleaf'|'conifer'|'palm'|'scorched'|'crystal';
+ function buildConifer(group:THREE.Group,height:number,trunkR:number,seed:number):void{
+   const trunk=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*0.5,trunkR*1.05,height*0.62,8),barkMat);
+   trunk.position.y=height*0.31;trunk.castShadow=true;group.add(trunk);
+   const tiers=4;
+   for(let tier=0;tier<tiers;tier+=1){
+     const t=tier/(tiers-1);
+     const y=height*(0.34+t*0.52);
+     const radius=height*(0.30-0.20*t);
+     const cone=new THREE.Mesh(new THREE.ConeGeometry(radius,height*0.34,9),sharedLeaf);
+     cone.position.y=y;cone.castShadow=true;group.add(cone);
+     const cap=new THREE.Mesh(new THREE.ConeGeometry(radius*0.78,height*0.2,9),snowCapMat);
+     cap.position.y=y+height*0.10;cap.castShadow=false;group.add(cap);
+   }
+   for(let root=0;root<3;root+=1){
+     const angle=(root/3)*Math.PI*2+seed*0.3;
+     const flare=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*0.5,trunkR*1.5,0.2,6),barkMat);
+     flare.position.set(Math.cos(angle)*trunkR*0.5,0.07,Math.sin(angle)*trunkR*0.5);
+     flare.rotation.z=Math.cos(angle)*0.3;flare.rotation.x=-Math.sin(angle)*0.3;
+     group.add(flare);
+   }
+ }
+ function buildPalm(group:THREE.Group,height:number,trunkR:number,seed:number):void{
+   // A leaning trunk built from short segments, so the silhouette is not another pole.
+   const lean=0.16+0.1*unit(seed*3.1+2);
+   const segments=6;
+   let prevX=0;
+   for(let i=0;i<segments;i+=1){
+     const t0=i/segments,t1=(i+1)/segments;
+     const y0=height*0.12+height*0.8*t0,y1=height*0.12+height*0.8*t1;
+     const x0=lean*height*t0*t0,x1=lean*height*t1*t1;
+     const radius=trunkR*(1.25-0.5*t0);
+     const seg=new THREE.Mesh(new THREE.CylinderGeometry(radius*0.9,radius,y1-y0,7),barkMat);
+     seg.position.set((x0+x1)/2,(y0+y1)/2,0);
+     seg.rotation.z=Math.atan2(x1-x0,y1-y0);
+     seg.castShadow=true;group.add(seg);
+     prevX=x1;
+   }
+   const topY=height*0.92;
+   for(let frond=0;frond<7;frond+=1){
+     const angle=(frond/7)*Math.PI*2+unit(seed+frond)*0.4;
+     const leaf=new THREE.Mesh(new THREE.ConeGeometry(height*0.055,height*0.46,4),sharedLeaf);
+     leaf.position.set(prevX+Math.cos(angle)*height*0.14,topY+height*0.03,Math.sin(angle)*height*0.14);
+     leaf.rotation.z=Math.cos(angle)*0.9;leaf.rotation.x=-Math.sin(angle)*0.9;
+     leaf.castShadow=true;group.add(leaf);
+   }
+   for(let nut=0;nut<3;nut+=1){
+     const coconut=new THREE.Mesh(new THREE.IcosahedronGeometry(height*0.035,0),barkMat);
+     coconut.position.set(prevX+Math.cos(nut*2.1)*height*0.05,topY-height*0.02,Math.sin(nut*2.1)*height*0.05);
+     group.add(coconut);
+   }
+ }
+ function buildScorched(group:THREE.Group,height:number,trunkR:number,seed:number):void{
+   const trunk=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*0.35,trunkR*0.95,height*0.86,7),emberMat);
+   trunk.position.y=height*0.43;trunk.castShadow=true;group.add(trunk);
+   const branches=3+Math.floor(unit(seed*2.3)*3);
+   for(let b=0;b<branches;b+=1){
+     const t=0.35+0.5*(b/Math.max(1,branches-1));
+     const angle=b*2.3+seed*0.2;
+     const len=height*(0.16+0.1*unit(seed+b));
+     const branch=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*0.14,trunkR*0.3,len,5),emberMat);
+     branch.position.set(Math.cos(angle)*len*0.35,height*t,Math.sin(angle)*len*0.35);
+     branch.rotation.z=Math.cos(angle)*1.05;branch.rotation.x=-Math.sin(angle)*1.05;
+     branch.castShadow=true;group.add(branch);
+     // Embers glow at the tips, so a volcanic tree is recognisable at a glance.
+     const ember=new THREE.Mesh(new THREE.IcosahedronGeometry(height*0.022,0),emberGlowMat);
+     ember.position.set(Math.cos(angle)*len*0.72,height*t+len*0.45,Math.sin(angle)*len*0.72);
+     group.add(ember);
+   }
+   const crown=new THREE.Mesh(canopyShellGeometry(height*0.16,seed+11),sharedLeaf);
+   crown.position.y=height*0.95;crown.scale.y=0.55;crown.castShadow=true;group.add(crown);
+ }
+ function buildCrystalTree(group:THREE.Group,height:number,trunkR:number,seed:number):void{
+   const trunk=new THREE.Mesh(new THREE.CylinderGeometry(trunkR*0.45,trunkR*1.0,height*0.72,8),barkMat);
+   trunk.position.y=height*0.36;trunk.castShadow=true;group.add(trunk);
+   const shards=5;
+   for(let shard=0;shard<shards;shard+=1){
+     const angle=shard*2.1+seed*0.4;
+     const size=height*(0.13+0.07*unit(seed+shard*3));
+     const crystal=new THREE.Mesh(new THREE.OctahedronGeometry(size,0),shardMat);
+     crystal.position.set(Math.cos(angle)*height*0.16,height*(0.62+0.11*(shard%3)),Math.sin(angle)*height*0.16);
+     crystal.rotation.set(unit(seed+shard)*0.5,angle,unit(seed+shard*2)*0.4);
+     crystal.scale.y=2.1;crystal.castShadow=true;group.add(crystal);
+   }
+   const crown=new THREE.Mesh(canopyShellGeometry(height*0.2,seed+5),sharedLeaf);
+   crown.position.y=height*0.92;crown.scale.y=0.6;crown.castShadow=true;group.add(crown);
+ }
+ function buildTree(seed:number,height:number,trunkR:number,detail:number,style:TreeStyle='broadleaf'):THREE.Group{
    const group=new THREE.Group();
+   if(style==='conifer'){buildConifer(group,height,trunkR,seed);mergeStaticMeshes(group);return group}
+   if(style==='palm'){buildPalm(group,height,trunkR,seed);mergeStaticMeshes(group);return group}
+   if(style==='scorched'){buildScorched(group,height,trunkR,seed);mergeStaticMeshes(group);return group}
+   if(style==='crystal'){buildCrystalTree(group,height,trunkR,seed);mergeStaticMeshes(group);return group}
    const blobs=canopyOffsets(height,seed);
    let lowest=Infinity,highest=-Infinity;
    const shellRadius=Math.max(...blobs.map(blob=>blob.r));
@@ -525,7 +883,10 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    if(kind==='tree'){
      const size=sceneryTreeSize(i,theme);
      const height=treeHeight(size,i*7+3);
-     const tree=buildTree(i*13+5,height,Math.max(0.09,height*0.024),quality==='low'?0:1);
+     // Batch 23 §3: style follows the island, with one contrasting tree per few so a single island
+     // still shows two silhouettes.
+     const style:TreeStyle=theme==='snow'?'conifer':theme==='desert'?(i%4===1?'palm':'conifer'):theme==='volcanic'?'scorched':theme==='crystal'?(i%5===0?'conifer':'crystal'):(i%5===0?'conifer':'broadleaf');
+     const tree=buildTree(i*13+5,height,Math.max(0.09,height*0.026),quality==='low'?0:1,style);
      // Batch 21 §2: every tree differs in girth, height and lean, so the tree line stops looking like
      // one tree copied around the island.
      tree.scale.set(0.88+unit(i*17+4)*0.28,0.92+unit(i*19+2)*0.3,0.88+unit(i*23+6)*0.28);
@@ -896,7 +1257,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
      .map(record => toolById(record.id))
      .filter((definition): definition is NonNullable<typeof definition> => Boolean(definition))
      .sort((a, b) => Number(equippedIds.has(b.id)) - Number(equippedIds.has(a.id)) || b.tier - a.tier)
-     .map(definition => ({ kind: 'tool' as const, id: definition.id, label: definition.name, emoji: toolGlyph(definition.slot, 22) }));
+     .map(definition => ({ kind: 'tool' as const, id: definition.id, label: definition.name, emoji: toolGlyph(definition.slot, 28) }));
    const consumables = CONSUMABLES
      .map(entry => ({ entry, count: consumableCount(entry.id) }))
      .filter(row => row.count > 0)
@@ -1042,7 +1403,8 @@ if(now-promptStamp>180){promptStamp=now;workApiRef.player(x,z)}
      wing.rotation.z=side*Math.sin(now/1000*16+butterfly.phase)*0.85;
    }
  }
- ocean.update(now/1000);caustics.update(now/1000);sky.update(now/1000);const target=new THREE.Vector3(x,playerY+1.5,z);const horiz=camDist*Math.cos(camPitch);const cp=new THREE.Vector3(x-Math.sin(camYaw)*horiz,playerY+1.5+camDist*Math.sin(camPitch),z-Math.cos(camYaw)*horiz);const edge=Math.hypot(cp.x,cp.z);if(edge>60){cp.x*=60/edge;cp.z*=60/edge}const camGround=groundAt(gameState,cp.x,cp.z).y;cp.y=Math.max(cp.y,camGround+.6);
+ ocean.update(now/1000);caustics.update(now/1000);sky.update(now/1000);
+ if(coastFoam){const foamMat=coastFoam.material as THREE.MeshBasicMaterial;const foamMap=foamMat.map;if(foamMap){foamMap.offset.x=(now/1000)*0.013;foamMap.offset.y=Math.sin(now/1500)*0.05}}const target=new THREE.Vector3(x,playerY+1.5,z);const horiz=camDist*Math.cos(camPitch);const cp=new THREE.Vector3(x-Math.sin(camYaw)*horiz,playerY+1.5+camDist*Math.sin(camPitch),z-Math.cos(camYaw)*horiz);const edge=Math.hypot(cp.x,cp.z);if(edge>60){cp.x*=60/edge;cp.z*=60/edge}const camGround=groundAt(gameState,cp.x,cp.z).y;cp.y=Math.max(cp.y,camGround+.6);
      // Batch 22 §8: a real spring arm. When something sits between the player and the camera the arm
      // shortens AND lifts, so the view goes over a trunk instead of jamming into the character's back;
      // if it still ends up closer than 1.5 m the body is hidden for that frame rather than filling the

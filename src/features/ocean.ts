@@ -147,15 +147,17 @@ const fragmentShader = /* glsl */ `
     vec3 reflected = reflect(-uSunDir, normal);
     float spec = pow(max(dot(reflected, viewDir), 0.0), mix(90.0, 260.0, foamB));
     float sparkle = 0.55 + 0.45 * hash(floor(p * 2.2) + floor(uTime * 1.6));
-    float glint = spec * (0.35 + 0.95 * sparkle);
+    float glint = spec * (0.22 + 0.62 * sparkle);
     water += uSunColor * glint;
 
     // ---- Batch 18 foam: ragged noise lace at the shoreline, a soft wash just outside it, and
     // whitecaps on the crests. The band width breathes with the noise instead of forming a clean ring.
     float foamBand = 1.0 - smoothstep(0.1, 2.6 + foamB * 2.4, d);
-    float foam = smoothstep(0.34, 0.82, foamField + foamBand * 0.45) * foamBand;
+    float foam = smoothstep(0.30, 0.86, foamField + foamBand * 0.40) * foamBand * smoothstep(0.18, 0.52, foamB);
     foam += (1.0 - smoothstep(3.0, 7.5, d)) * 0.22 * smoothstep(0.3, 0.75, foamA);
-    foam += smoothstep(0.42, 0.95, vCrest * 2.6) * 0.34 * smoothstep(0.35, 0.8, foamB);
+    // Batch 23 §10: whitecaps break up instead of ringing the crests, and the shoreline lace uses the
+    // whole noise range so it has gaps.
+    foam += smoothstep(0.42, 0.95, vCrest * 2.6) * 0.34 * smoothstep(0.35, 0.8, foamB) * (0.35 + 0.65 * smoothstep(0.42, 0.72, foamA));
     foam *= uFoamStrength;
     water = mix(water, uFoam, clamp(foam, 0.0, 0.92));
 

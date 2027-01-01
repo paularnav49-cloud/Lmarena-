@@ -161,12 +161,24 @@ function cloudSpriteTexture(size: number): HTMLCanvasElement | undefined {
     seed = (seed * 1103515245 + 12345) >>> 0;
     return seed / 4294967296;
   };
-  const puffs = 9;
-  for (let i = 0; i < puffs; i += 1) {
-    const x = size * (0.16 + random() * 0.68);
-    const y = canvas.height * (0.42 + random() * 0.3);
-    const radius = size * (0.09 + random() * 0.09);
-    puff(ctx, x, y, radius, 0.35);
+  // Batch 23 §9: four big, clearly edged clouds instead of nine faint smudges. Each cloud gets a
+  // shaded blue underside first, then three bright puffs on top, so the silhouette has an edge.
+  const clouds = 4;
+  for (let i = 0; i < clouds; i += 1) {
+    const cx = size * (0.16 + i * 0.22 + random() * 0.05);
+    const cy = canvas.height * (0.34 + random() * 0.22);
+    const base = size * (0.085 + random() * 0.035);
+    const shade = ctx.createRadialGradient(cx, cy + base * 0.5, base * 0.2, cx, cy + base * 0.35, base * 1.5);
+    shade.addColorStop(0, 'rgba(176,192,208,0.75)');
+    shade.addColorStop(0.7, 'rgba(190,204,218,0.35)');
+    shade.addColorStop(1, 'rgba(200,212,224,0)');
+    ctx.fillStyle = shade;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy + base * 0.42, base * 1.45, base * 0.62, 0, 0, Math.PI * 2);
+    ctx.fill();
+    puff(ctx, cx - base * 0.72, cy + base * 0.16, base * 0.82, 0.3);
+    puff(ctx, cx + base * 0.62, cy + base * 0.2, base * 0.74, 0.3);
+    puff(ctx, cx, cy - base * 0.2, base * 1.18, 0.22);
   }
   return canvas;
 }
@@ -251,7 +263,7 @@ export function createSky(quality: Quality): SkyRig {
       map: texture,
       transparent: true,
       depthWrite: false,
-      opacity: 0.92,
+      opacity: 1,
       fog: false,
       side: THREE.DoubleSide
     });
