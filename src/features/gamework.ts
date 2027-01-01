@@ -2,14 +2,15 @@ import type { AppState } from '../types';
 import { escapeHtml } from '../components/ui';
 import { cropState, farmPlots, formatDuration, nodeState, positionedNodes, work, ENERGY_CAP, type NodeDefinition } from '../data/world';
 import { activityStatus, beginActivity, cancelActivity, claimActivity, startExpeditionFor, abandonExpeditionFor, travelFor, type WorkOptions } from '../data/work';
-import { purchaseTool, equipTool, unequipTool } from '../data/tools';
+import { purchaseTool, equipTool, unequipTool, equippedTool, toolById } from '../data/tools';
 import { shopPurchaseError, buyFromShop, sellToGuide, buySeeds, SEED_PRICES, type SeedCrop } from '../data/trade';
 import { islandPlan, interactablesFor, guideSummary } from '../data/islandplan';
 import { nodeWorldPosition } from '../data/nodelayout';
 import { toggleEquipped } from '../data/inventoryview';
 import { activityById } from '../data/activities';
-import type { CropId } from '../types';
+import type { CropId, SkillSlot } from '../types';
 import { islandWorkPanel } from './work';
+import { rewardFeedback } from './feedback';
 
 // Batch 15 keeps the work drawer inside the existing landscape game. The drawer is a directory of
 // activities: selecting one never pays out, walking to the object begins the timed interaction and a
@@ -87,9 +88,52 @@ export function gameWorkDrawer(state: AppState, tab: PanelTab = 'directory'): st
   <div class="game-toast" data-open="false" role="status"></div>`;
 }
 
+
+/* ---------------------------------------------------------------- Batch 20 §7: use the held tool */
+
+/**
+ * Which tool slot a target needs. Pressing Use with that slot empty is refused with a clear message
+ * instead of silently doing nothing, which is what made the old Equip button feel broken.
+ */
+export function toolSlotForTarget(target: WorkTarget, state: AppState): SkillSlot | undefined {
+  if (target.kind === 'plot') {
+    const plot = farmPlots(state, state.islands.activeId).find(entry => entry.id === target.id);
+    if (!plot) return undefined;
+    const status = cropState(plot);
+    if (status.state === 'planted' || target.action === 'water') return 'can';
+    if (status.state === 'ready' || target.action === 'harvest') return 'sickle';
+    return 'hoe';
+  }
+  if (target.kind !== 'node') return undefined;
+  const node = positionedNodes(state, state.islands.activeId).find(entry => `${entry.islandId}:${entry.id}` === target.id);
+  switch (node?.kind) {
+    case 'tree': return 'axe';
+    case 'deposit': case 'vein': return 'pickaxe';
+    case 'sandstone': case 'dig': return 'shovel';
+    case 'hole': return 'rod';
+    case 'bush': return 'basket';
+    case 'crystal': return 'extractor';
+    case 'branch': return 'axe';
+    default: return undefined;
+  }
+}
+
+/** The nearest target this island can act on right now, or the first resting one. */
+export function useableTarget(state: AppState, x: number, z: number): WorkTarget | undefined {
+  return promptFor(state, x, z);
+}
+
+const USE_LABEL: Record<string, string> = {
+  hoe: 'hoe', can: 'watering can', sickle: 'sickle', axe: 'axe', pickaxe: 'pickaxe', shovel: 'shovel',
+  rod: 'fishing rod', basket: 'basket', craft: 'crafting hammer', tongs: 'tongs', extractor: 'extractor',
+  transform: 'transformation tool', toolkit: 'toolkit', hammer: 'hammer', drill: 'drill'
+};
+
 export interface GameWorkApi {
   player(x: number, z: number): void;
   interact(key: string): void;
+  /** Batch 20 §7: perform the equipped tool's action on whatever is in front of the player. */
+  useEquippedTool(): { ok: boolean; message: string };
   open(): void;
   /** Batch 17 §4: opens the drawer straight on the bag tab. */
   openBag(): void;
@@ -108,6 +152,8 @@ interface GameWorkOptions {
    * cancel that pays immediately (used when the drawer closes before the swing lands).
    */
   playWork?: (activityId: string, key: string, onContact: () => void, phase: 'begin' | 'claim') => (() => void) | undefined;
+  /** The HUD element the floating reward chips are added to. */
+  hud?: HTMLElement | null;
 }
 
 /** Wire the drawer, prompt and toasts inside an already-running 3D viewer. */
@@ -155,8 +201,15 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
   };
 
   const applyOutcome = (outcome: { state: AppState; message: string; ok: boolean }): void => {
-    if (outcome.state !== options.getState()) options.apply(() => outcome.state);
+    const before = options.getState();
+    if (outcome.state !== before) options.apply(() => outcome.state);
     toast(outcome.message);
+    // Batch 20 §10: a successful claim also *feels* like a reward (chip + haptic), while a refusal
+    // stays a plain message. Nothing here can pay coins or XP: it only reports the delta.
+    if (outcome.ok) {
+      const reduced = options.getState().preferences.motion === 'reduced';
+      rewardFeedback(options.hud, before, options.getState(), reduced);
+    }
     refresh();
     updatePrompt();
   };
@@ -326,12 +379,21 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
       applyOutcome(buySeeds(options.getState(), crop));
       return;
     }
+    if (action === 'tool-use') {
+      event.preventDefault();
+      event.stopPropagation();
+      // Batch 20 §7: the button uses the equipped tool on the nearest object inside the viewer.
+      const result = useEquippedTool();
+      toast(result.message);
+      refresh();
+      return;
+    }
     if (action === 'tool-equip') {
       event.preventDefault();
       event.stopPropagation();
       const id = element.dataset.id ?? '';
       options.apply(state => toggleEquipped(state, id as never));
-      toast('Tool equipped. It is now in your hand.');
+      toast('Tool equipped. It is now in your hand. Press Use to work with it.');
       refresh();
       return;
     }
@@ -374,7 +436,8 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
         refresh();
         return;
       }
-      case 'tool-equip': if (dataset.id) { options.apply(current => equipTool(current, dataset.id as never)); toast('Tool equipped.'); refresh(); } return;
+      case 'tool-use': { const result = useEquippedTool(); toast(result.message); refresh(); return; }
+      case 'tool-equip': if (dataset.id) { options.apply(current => equipTool(current, dataset.id as never)); toast('Tool equipped. Press Use to work with it.'); refresh(); } return;
       default: {
         const mapped = legacy(action.replace(/^work-/, ''), dataset);
         if (!mapped) { toast('That action is not available here.'); return; }
@@ -389,9 +452,38 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
   prompt?.addEventListener('click', onClick);
   document.addEventListener('keydown', onKey, true);
 
+  /**
+   * Batch 20 §7: one button that *uses* the tool. It looks at the nearest actionable object, checks
+   * that the matching slot is equipped, and runs the same interaction a tap would run — so the reward
+   * still comes from the same single claim path, never from the button itself.
+   */
+  const useEquippedTool = (): { ok: boolean; message: string } => {
+    const state = options.getState();
+    const target = useableTarget(state, position.x, position.z);
+    if (!target) return { ok: false, message: 'Walk up to a plot, tree, rock or station first.' };
+    if (target.kind === 'shop' || target.kind === 'guide' || target.kind === 'workarea') {
+      interact(target.id);
+      return { ok: true, message: target.label };
+    }
+    const slot = toolSlotForTarget(target, state);
+    if (!slot) return { ok: false, message: 'That is not something a tool can do.' };
+    const tool = equippedTool(state, slot);
+    if (!tool) {
+      const owned = Object.values(state.tools?.owned ?? {}).find(record => record && toolById(record.id)?.slot === slot);
+      return {
+        ok: false,
+        message: owned ? `Equip the ${toolById(owned.id)?.name ?? 'tool'} first.` : `You need a ${USE_LABEL[slot] ?? slot} for this.`
+      };
+    }
+    const key = target.kind === 'plot' ? `plot:${target.id}` : target.id;
+    interact(key);
+    return { ok: true, message: `${tool.icon} ${tool.name} · ${target.label}` };
+  };
+
   return {
     player(x: number, z: number): void { position = { x, z }; updatePrompt(); },
     interact,
+    useEquippedTool,
     open(): void { setOpen(true); },
     /** Batch 17 §4: the HUD Bag button opens the bag tab of the drawer. */
     openBag(): void { tab = 'satchel'; setOpen(true); },

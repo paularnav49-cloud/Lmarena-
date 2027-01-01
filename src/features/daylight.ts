@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { LIGHTING, PALETTE, THEMES } from './artDirection';
 import type { Quality, QualityProfile } from './quality';
 
 // Batch 13 section 4: the world is permanently in daylight. Nothing in this module accepts a clock,
@@ -8,40 +9,30 @@ import type { Quality, QualityProfile } from './quality';
  * Batch 14: fixed golden-hour sun. A low angle (about 24 degrees above the horizon) gives long,
  * soft shadows and warm side lighting. Nothing in the game can move it: there is no clock input.
  */
-export const SUN_DIRECTION = { x: -0.62, y: 0.42, z: 0.66 };
+export const SUN_DIRECTION = { ...LIGHTING.sunDirection };
 export const SUN_DISTANCE = 70;
-export const SUN_COLOR = 0xffd7a3;
-export const SUN_INTENSITY = 3.05;
+export const SUN_COLOR = LIGHTING.sunColour;
+export const SUN_INTENSITY = LIGHTING.sunIntensity;
 /** Warm counter-light used for rim highlights on foliage and the character (no shadows, cheap). */
 export const RIM_COLOR = 0xffe6bd;
 export const RIM_INTENSITY = 0.55;
 export const RIM_DIRECTION = { x: 0.58, y: 0.34, z: -0.74 };
 export const SKY_COLOR = 0x93c9ee;
 export const HORIZON_COLOR = 0xf6e3c4;
-export const HEMI_SKY = 0xdcecff;
-export const HEMI_GROUND = 0x6a6244;
-export const HEMI_INTENSITY = 0.92;
-export const AMBIENT_COLOR = 0xfff1dc;
-export const AMBIENT_INTENSITY = 0.14;
-export const EXPOSURE = 1.06;
-export const FOG_COLOR = 0xd9dfe2;
-export const FOG_NEAR = 80;
-export const FOG_FAR = 300;
+export const HEMI_SKY = LIGHTING.hemiSky;
+export const HEMI_GROUND = LIGHTING.hemiGround;
+export const HEMI_INTENSITY = LIGHTING.hemiIntensity;
+export const AMBIENT_COLOR = LIGHTING.ambientColour;
+export const AMBIENT_INTENSITY = LIGHTING.ambientIntensity;
+export const EXPOSURE = LIGHTING.exposure;
+export const FOG_COLOR = PALETTE.fog;
+export const FOG_NEAR = LIGHTING.fogNear;
+export const FOG_FAR = LIGHTING.fogFar;
 
 /** Sky tint per island theme: still daylight, still one sun, only the air colour shifts. */
-export const THEME_SKY: Record<string, number> = {
-  green: 0x93c9ee,
-  forest: 0x8cc2e6,
-  desert: 0xa6d3ec,
-  snow: 0xaed8f2,
-  volcanic: 0x9dbfd6,
-  crystal: 0xa5c9ec,
-  blue: 0x93c9ee,
-  orange: 0xa6d3ec,
-  white: 0xaed8f2,
-  red: 0x9dbfd6,
-  purple: 0xa5c9ee
-};
+export const THEME_SKY: Record<string, number> = Object.fromEntries(
+  Object.entries(THEMES).map(([id, recipe]) => [id, recipe.sky])
+);
 
 export interface DayLight {
   sun: THREE.DirectionalLight;

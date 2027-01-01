@@ -122,7 +122,9 @@ test('the real game scene builds without throwing and produces frames', async ()
       if (key) workKeys.add(key);
       if (object.userData.path) pathRibbons.push(object as THREE.Mesh);
     });
-    assert.ok(meshes > 300, `the island scene has real geometry (${meshes} meshes)`);
+    assert.ok(meshes > 150, `the island scene has real geometry (${meshes} meshes)`);
+    // Batch 20 §6: static merging keeps the draw-call count down without removing geometry.
+    assert.ok(meshes < 320, `static props are merged into few draw calls (${meshes} meshes)`);
     assert.ok(workKeys.has('shop:starter'), 'the shop building is in the scene');
     assert.ok(workKeys.has('guide:starter'), 'the guide is in the scene');
     assert.ok(workKeys.has('workarea:starter'), 'the work area is in the scene');
@@ -162,7 +164,7 @@ test('the real game scene builds without throwing and produces frames', async ()
         checked += 1;
       }
     });
-    assert.ok(checked > 300, `checked ${checked} meshes for NaN geometry`);
+    assert.ok(checked > 150, `checked ${checked} meshes for NaN geometry`);
     // The player stands on the island surface, not floating or sunk.
     assert.ok(Math.abs(player.position.y) < 3, 'the player is standing on the island surface');
 

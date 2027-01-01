@@ -61,13 +61,20 @@ test('the renderer grades highlights warm and shadows cool without any filter or
 
 test('all six islands render with the same lighting rig and their own terrain material', () => {
   const game = source('src/features/game3d.ts');
+  // Batch 20 §2: the island colours moved into artDirection, so every theme is guaranteed a recipe
+  // there while the scene keeps its per-theme identity branches (lava, ice, dunes, crystals).
+  const art = source('src/features/artDirection.ts');
   const themes = ['green', 'forest', 'desert', 'snow', 'volcanic', 'crystal'];
-  for (const theme of themes) assert.match(game, new RegExp(`theme==='${theme}'`), `${theme} theme branch exists`);
+  for (const theme of themes) assert.match(art, new RegExp(`\\n  ${theme}: \\{`), `${theme} theme recipe exists`);
+  for (const theme of ['desert', 'snow', 'volcanic', 'crystal']) {
+    assert.match(game, new RegExp(`theme==='${theme}'`), `${theme} theme branch exists`);
+  }
+  assert.match(game, /themeArt\(theme\)/, 'the scene reads its colours from the art direction');
   assert.equal((game.match(/createDaylight\(/g) ?? []).length, 1, 'one daylight rig for the whole viewer');
   // Batch 18: every island now shares one neutral detail terrain material and differs by palette,
   // so the snow island is identified by its pigment blend rather than a separate snow texture.
   assert.match(game, /surfaceMaterial\(\{kind:'detail'/);
-  assert.match(game, /const dryGrowth=new THREE\.Color\(theme==='desert'/);
+  assert.match(game, /const dryGrowth=new THREE\.Color\(art\.dry\)/);
   assert.doesNotMatch(game, /snowflake|snowfall|snowParticles/i, 'snow island has no snowfall');
 });
 

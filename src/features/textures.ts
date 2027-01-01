@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { Quality } from './quality';
+import { PALETTE, MATERIALS, css } from './artDirection';
 
 /**
  * Batch 18: the material pipeline.
@@ -47,53 +48,60 @@ export function textureSeeds(): Record<TextureKind, number> {
 
 interface Palette { base: string; dark: string; light: string; accent: string }
 
+const P = (base: number, dark: number, light: number, accent: number): Palette => ({ base: css(base), dark: css(dark), light: css(light), accent: css(accent) });
+
+/**
+ * Batch 20 §3: albedo palettes follow the art direction. The land, grass and foliage families are
+ * deliberately light and warm — the golden sun and the tone mapper supply depth, so the albedo never
+ * needs to be dark to read as "ground".
+ */
 export const PALETTES: Record<TextureKind, Palette> = {
-  grass: { base: '#5f8f3f', dark: '#3f6628', light: '#8fb85a', accent: '#c8a94e' },
-  'grass-dry': { base: '#8a934e', dark: '#6a7137', light: '#bfbb72', accent: '#d8bf72' },
-  soil: { base: '#6b4a30', dark: '#4a3120', light: '#8d6542', accent: '#6d6f63' },
-  furrow: { base: '#63432c', dark: '#40291b', light: '#8a613e', accent: '#7c7f70' },
-  bark: { base: '#6f4b31', dark: '#3d2717', light: '#9a6c46', accent: '#c39a68' },
-  leaves: { base: '#41763a', dark: '#2b5427', light: '#6b9c4a', accent: '#c9b45a' },
-  plaster: { base: '#e6d6b8', dark: '#c3ad8a', light: '#f6ecd6', accent: '#b08e63' },
-  roof: { base: '#b3583f', dark: '#83392a', light: '#d47b58', accent: '#6d2f22' },
-  wood: { base: '#95704a', dark: '#6a4b2f', light: '#bd946a', accent: '#4f351f' },
-  'wood-plank': { base: '#9a744c', dark: '#6d4d31', light: '#c19a6f', accent: '#523823' },
-  rock: { base: '#8b8d86', dark: '#5f625c', light: '#b4b6ac', accent: '#77694f' },
-  sand: { base: '#ddc393', dark: '#bfa273', light: '#efdcb4', accent: '#a68a5f' },
-  snow: { base: '#e8f1f6', dark: '#c3d4de', light: '#ffffff', accent: '#a9c3d2' },
-  ice: { base: '#cfe8f4', dark: '#9dc4d8', light: '#eefaff', accent: '#7fb0c9' },
-  crystal: { base: '#a993ee', dark: '#7b64c4', light: '#d9cdff', accent: '#63d3e0' },
-  lava: { base: '#3a2d2a', dark: '#201816', light: '#5d4a44', accent: '#ff6a2a' },
-  grain: { base: '#808080', dark: '#6a6a6a', light: '#969696', accent: '#7c7c7c' },
-  iron: { base: '#63696f', dark: '#43484d', light: '#8a9198', accent: '#a8b0b8' },
-  steel: { base: '#aab2b9', dark: '#7d858c', light: '#ccd3d8', accent: '#eef3f6' },
-  leather: { base: '#7a5334', dark: '#54371f', light: '#a2744b', accent: '#3d2617' },
-  fabric: { base: '#c2ab84', dark: '#9c8867', light: '#ded0ae', accent: '#7d6a4d' },
-  fur: { base: '#b98a5c', dark: '#8a6240', light: '#dbb389', accent: '#6b4a30' },
-  shell: { base: '#8f9a6a', dark: '#68714b', light: '#b6be92', accent: '#4f5637' },
-  scales: { base: '#8a7fbf', dark: '#675e93', light: '#b0a6e0', accent: '#4d4570' },
-  terrain: { base: '#7f8f5c', dark: '#5f7045', light: '#a3b07a', accent: '#b3a06a' },
-  pebble: { base: '#9a9a92', dark: '#74746d', light: '#c0c0b6', accent: '#6d6353' },
-  water: { base: '#6a9fb5', dark: '#4c7d94', light: '#9cc6d6', accent: '#e6f4f8' },
+  grass: P(0x93c76a, 0x6fa848, 0xc4e18d, 0xe6cf8a),
+  'grass-dry': P(0xc9c887, 0xa8a768, 0xe6e0ac, 0xefe0a8),
+  soil: P(0xb08a62, 0x8b6a47, 0xd0ac82, 0xa8a894),
+  furrow: P(0xa88057, 0x83613f, 0xc7a077, 0xb0b098),
+  bark: P(0xb08a60, 0x8a6742, 0xd0ab7c, 0xe0c49a),
+  leaves: P(0x86bd68, 0x649a4f, 0xb0d88c, 0xe8d68a),
+  plaster: P(PALETTE.plaster, PALETTE.plasterShadow, 0xfff8ea, 0xd8c3a0),
+  roof: P(PALETTE.roof, PALETTE.roofDark, 0xe89a7c, 0x9c5240),
+  wood: P(PALETTE.timber, PALETTE.timberDark, 0xc9a274, 0x6f4d31),
+  'wood-plank': P(0xb2885a, 0x8a6743, 0xd2ab7e, 0x74512f),
+  rock: P(PALETTE.stone, PALETTE.stoneDark, 0xd2cfc0, 0xa89a7e),
+  sand: P(PALETTE.sand, PALETTE.sandDark, 0xfaf0d2, 0xd0bb92),
+  snow: P(0xf2f8fb, 0xd6e3ea, 0xffffff, 0xc2d6e0),
+  ice: P(0xdff0f8, 0xb8d8e6, 0xf8fdff, 0x9ac6da),
+  crystal: P(0xc0aef4, 0x9a86d6, 0xe8ddff, 0x8ce0ea),
+  lava: P(0x5a4740, 0x3a2d28, 0x7d6459, 0xff8442),
+  grain: P(0x9a9a96, 0x84847f, 0xb2b2ac, 0x8e8e88),
+  iron: P(0x878d93, 0x676d73, 0xa9b0b7, 0xc2c9cf),
+  steel: P(0xc2c9cf, 0x9aa2a9, 0xe2e8ec, 0xf4f8fa),
+  leather: P(0x9a6d46, 0x77512f, 0xbe9066, 0x5a3c25),
+  fabric: P(0xd8c6a2, 0xb3a184, 0xeee2c8, 0x99866a),
+  fur: P(0xcfa377, 0xa87f56, 0xebcba6, 0x8a6240),
+  shell: P(0xa8b383, 0x85905f, 0xc9d2a6, 0x6f7750),
+  scales: P(0xa79ddd, 0x8578bd, 0xc9c1ef, 0x6a5f96),
+  terrain: P(0x9cb478, 0x7d9660, 0xbdd299, 0xcbbd8a),
+  pebble: P(0xb4b2a8, 0x939087, 0xd2cfc4, 0x9a8f78),
+  water: P(0x8ec6d6, 0x6aa6bb, 0xc2e6ee, 0xf2fbfd),
   // Bright and low-contrast: the detail map multiplies per-vertex biome colour, so it must add
-  // grain without shading the island. Nothing darker than ~0.78 here.
-  detail: { base: '#f2f2ec', dark: '#d2d2c8', light: '#ffffff', accent: '#e4e4da' }
+  // grain without shading the island. Nothing darker than ~0.86 here.
+  detail: P(0xf6f6f0, 0xdeded4, 0xffffff, 0xeaeae0)
 };
 
 /** Base roughness / metalness per material family. */
 export const PHYSICAL: Record<TextureKind, { roughness: number; metalness: number; normal: number }> = {
-  grass: { roughness: 0.9, metalness: 0.0, normal: 1.1 },
-  'grass-dry': { roughness: 0.94, metalness: 0.0, normal: 1.0 },
+  grass: { roughness: MATERIALS.roughness.foliage, metalness: 0.0, normal: 0.9 },
+  'grass-dry': { roughness: 0.9, metalness: 0.0, normal: 0.85 },
   soil: { roughness: 0.95, metalness: 0.0, normal: 1.6 },
   furrow: { roughness: 0.95, metalness: 0.0, normal: 1.7 },
   bark: { roughness: 0.88, metalness: 0.0, normal: 2.3 },
-  leaves: { roughness: 0.75, metalness: 0.0, normal: 1.5 },
+  leaves: { roughness: MATERIALS.roughness.foliage, metalness: 0.0, normal: 1.1 },
   plaster: { roughness: 0.92, metalness: 0.0, normal: 0.6 },
   roof: { roughness: 0.82, metalness: 0.0, normal: 1.4 },
   wood: { roughness: 0.72, metalness: 0.0, normal: 1.2 },
   'wood-plank': { roughness: 0.75, metalness: 0.0, normal: 1.2 },
   rock: { roughness: 0.84, metalness: 0.02, normal: 2.4 },
-  sand: { roughness: 0.9, metalness: 0.0, normal: 0.8 },
+  sand: { roughness: 0.92, metalness: 0.0, normal: 0.6 },
   snow: { roughness: 0.62, metalness: 0.0, normal: 0.5 },
   ice: { roughness: 0.18, metalness: 0.02, normal: 1.2 },
   crystal: { roughness: 0.14, metalness: 0.05, normal: 1.9 },

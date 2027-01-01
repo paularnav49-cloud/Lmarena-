@@ -212,8 +212,11 @@ export function animatePetModel(group: THREE.Group, dt: number, speed: number, a
   // Stride frequency is proportional to speed: no constant-tempo march while gliding along.
   parts.stride += moving ? speed * dt * 4.2 : 0;
   const phase = parts.stride;
-  const swing = moving ? Math.min(1, speed / 1.6) : 0;
-  const bob = Math.sin(phase * 2) * 0.018 * swing + Math.abs(airborne) * 0.05;
+  // Batch 20 §8: the swing follows the actual speed, so an amble is small and a gallop is big. A
+  // galloping animal also bounces twice per stride and stretches its body slightly forward.
+  const swing = moving ? Math.min(1, speed / 2.4) : 0;
+  const gallop = Math.min(1, Math.max(0, (speed - 2.4) / 2.6));
+  const bob = Math.sin(phase * 2) * (0.018 + gallop * 0.03) * swing + Math.abs(airborne) * 0.05;
   if (parts.body) parts.body.position.y = 0.37 + bob;
   if (parts.head) {
     parts.head.position.y = 0.63 + bob * 0.7;
@@ -229,7 +232,7 @@ export function animatePetModel(group: THREE.Group, dt: number, speed: number, a
       leg.mesh.rotation.x = Math.sin(phase + offset) * 0.24 * swing;
       leg.mesh.rotation.z = Math.sin(phase + offset) * 0.06 * swing * Math.sign(leg.side);
     } else {
-      leg.mesh.rotation.x = Math.sin(phase + offset) * 0.55 * swing;
+      leg.mesh.rotation.x = Math.sin(phase + offset) * (0.55 + gallop * 0.35) * swing;
     }
     leg.mesh.rotation.z *= 0.9;
   }

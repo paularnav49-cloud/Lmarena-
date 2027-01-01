@@ -214,13 +214,24 @@ test('grass and canopy cards cover whole atlas cells and match their blob count'
   const canopy = canopyCardGeometry(blobs, 42);
   const index = canopy.getIndex();
   assert.ok(index, 'canopy cards are indexed');
-  // Three crossed quads per blob.
-  assert.equal(index!.count, blobs.length * 3 * 6, 'three cards per canopy blob');
+  // Batch 20 §3: four to six tangent leaf patches per blob, wrapped onto the crown.
+  const quads = index!.count / 6;
+  assert.ok(quads >= blobs.length * 4 && quads <= blobs.length * 6, `four to six wrapped leaf patches per blob (${quads} for ${blobs.length})`);
   canopy.computeBoundingBox();
   const box = canopy.boundingBox!;
   for (const blob of blobs) {
-    assert.ok(box.min.y <= blob.y - blob.r * 0.6 && box.max.y >= blob.y + blob.r * 0.6, 'cards span the vertical extent of the blob');
-    assert.ok(box.min.x <= blob.x - blob.r * 0.6 && box.max.x >= blob.x + blob.r * 0.6, 'cards span the horizontal extent of the blob');
+    // Batch 20 §3: patches hug the crown instead of billboarding past it, so they no longer have to
+    // reach ±0.6 r in every direction — but they still break the silhouette on the outside and sit
+    // close enough to the blob to read as its leaves.
+    assert.ok(box.max.y >= blob.y + blob.r * 0.45, 'patches break the top of the silhouette');
+    assert.ok(box.min.y <= blob.y + blob.r * 0.2, 'patches sit low on the crown, not only on top');
+    assert.ok(box.min.x <= blob.x - blob.r * 0.5 || box.max.x >= blob.x + blob.r * 0.5, 'patches break the sides of the silhouette');
+  }
+  // Every patch stays within 1.6 blob radii of its blob centre: attached foliage, not a floating card.
+  const position = canopy.getAttribute('position');
+  for (let i = 0; i < position.count; i += 1) {
+    const attached = blobs.some(blob => Math.hypot(position.getX(i) - blob.x, (position.getY(i) - blob.y) * 0.8, position.getZ(i) - blob.z) <= blob.r * 1.6);
+    assert.ok(attached, 'every patch vertex sits on a crown');
   }
 
   const grassAtlas = grassAtlasTexture(512)!;
@@ -355,7 +366,10 @@ test('the real scene builds at every tier inside the texture budget', async () =
           }
         }
       });
-      assert.ok(meshes > 300, `${tier}: the island is really built (${meshes} meshes)`);
+      // Batch 20 §6 bakes static props into shared geometries, so the mesh count dropped by ~60 % while
+      // every triangle stayed. The floor guards against an empty scene, not against merging.
+      assert.ok(meshes > 150, `${tier}: the island is really built (${meshes} meshes)`);
+      assert.ok(meshes < 320, `${tier}: static props are merged into few draw calls (${meshes} meshes)`);
       assert.equal(nanVertices, 0, `${tier}: no NaN geometry reaches the GPU`);
       if (tier !== 'low') {
         assert.ok(alphaTested > 0, `${tier}: foliage renders through alpha-tested cards`);

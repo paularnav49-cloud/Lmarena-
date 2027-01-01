@@ -212,7 +212,7 @@ export function toolsPanel(state: AppState): string {
         <div class="tool-card__copy"><strong>${escapeHtml(definition.name)}</strong><small>${escapeHtml(definition.effect)}</small>
         <small class="muted">${record ? `Owned · tier ${record.tier}` : `${definition.price.toLocaleString()} XP`} · ${escapeHtml(islandDefinition(definition.islandId)?.name ?? definition.islandId)}</small></div>
         ${record
-          ? `<button type="button" class="button button--${equipped ? 'secondary' : 'primary'}" data-action="tool-equip" data-id="${definition.id}" ${equipped ? 'disabled' : ''}>${equipped ? 'Equipped' : 'Equip'}</button>`
+          ? `<div class="button-row">${equipped ? `<button type="button" class="button button--primary" data-action="tool-use" data-id="${definition.id}">Use</button>` : ''}<button type="button" class="button button--${equipped ? 'secondary' : 'primary'}" data-action="tool-equip" data-id="${definition.id}" ${equipped ? 'disabled' : ''}>${equipped ? 'Equipped' : 'Equip'}</button></div>`
           : `<button type="button" class="button button--${xpAvailable(state) >= definition.price ? 'primary' : 'secondary'}" data-action="tool-buy" data-id="${definition.id}" ${definition.price === 0 ? 'disabled' : ''}>${definition.price === 0 ? 'Granted' : `Buy · ${definition.price} XP`}</button>`}
       </article>`;
     }).join('')}</div>
@@ -282,7 +282,10 @@ export function satchelPanel(state: AppState): string {
   const toolRow = (tool: ReturnType<typeof inventoryTools>[number]): string => `<article class="bag-row ${tool.equipped ? 'is-equipped' : ''}" data-bag-row="tool-${tool.id}">
       <span class="bag-row__icon" aria-hidden="true">${objectIcon(toolIcon(tool.slot, TOOLS.find(entry => entry.id === tool.id)?.tier ?? 0), tool.icon, 34)}</span>
       <div class="bag-row__copy"><strong>${escapeHtml(tool.name)}${tool.equipped ? ' <span class="badge">Equipped</span>' : ''}</strong><small>${escapeHtml(tool.effect)}</small><small class="muted">${escapeHtml(islandDefinition(tool.islandId)?.name ?? tool.islandId)} · ${escapeHtml(tool.slot)} slot${tool.superseded ? ' · another tool is in hand' : ''}</small></div>
-      <button type="button" class="button button--${tool.equipped ? 'secondary' : 'primary'}" data-action="${tool.equipped ? 'tool-unequip' : 'tool-equip'}" data-id="${tool.id}" ${tool.equipped ? `data-slot="${tool.slot}"` : ''}>${tool.equipped ? 'Put down' : 'Equip'}</button>
+      <div class="button-row">
+        ${tool.equipped ? `<button type="button" class="button button--primary" data-action="tool-use" data-id="${tool.id}">Use</button>` : ''}
+        <button type="button" class="button button--${tool.equipped ? 'secondary' : 'primary'}" data-action="${tool.equipped ? 'tool-unequip' : 'tool-equip'}" data-id="${tool.id}" ${tool.equipped ? `data-slot="${tool.slot}"` : ''}>${tool.equipped ? 'Put down' : 'Equip'}</button>
+      </div>
     </article>`;
   const resourceRow = (row: ReturnType<typeof inventoryResources>[number]): string => {
     const price = SELL_TABLE[row.id] ?? 0;

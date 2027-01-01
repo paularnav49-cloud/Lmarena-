@@ -287,7 +287,9 @@ test('the ocean covers the whole world and stays inside the camera far plane', (
   const sky = source('src/features/sky.ts');
   const dome = Number(/const DOME_RADIUS = (\d+)/.exec(sky)?.[1] ?? 0);
   const sunDistance = Number(/const SUN_DISTANCE = (\d+)/.exec(sky)?.[1] ?? 0);
-  const far = Number(/PerspectiveCamera\(58,1,\.1,(\d+)\)/.exec(game)?.[1] ?? 0);
+  // Batch 20 §9: the lens is now a named 50° vertical FOV; the far plane is unchanged.
+  const far = Number(/PerspectiveCamera\(CAMERA_FOV,1,\.1,(\d+)\)/.exec(game)?.[1] ?? 0);
+  assert.match(game, /const CAMERA_FOV=50;/, 'the camera uses the 50° diorama lens');
   assert.ok(dome > 0 && dome < far, `sky dome ${dome} is inside the far plane ${far}`);
   assert.ok(sunDistance > 0 && sunDistance < far, 'the sun sprite is inside the far plane');
   assert.ok(far >= 600, 'the camera can see the horizon');

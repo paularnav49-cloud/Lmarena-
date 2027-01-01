@@ -10,11 +10,23 @@ import { WALK_RADIUS } from './worldmap';
  * "no walking through buildings, no falling off the island" rule testable without a renderer.
  */
 
-export const PET_FOLLOW_START = 6.5;
-export const PET_FOLLOW_STOP = 2.2;
-export const PET_WANDER_RADIUS = 3.4;
-export const PET_WALK_SPEED = 1.15;
-export const PET_TROT_SPEED = 2.9;
+/**
+ * Batch 20 §8 — the companion moves like an animal, not like a drifting prop.
+ *
+ * The old tuning started following 6.5 m behind at a 1.15 m/s walk and only ever trotted at 2.9 m/s,
+ * which is slower than the player, so a pet was permanently creeping after you. The new speeds are
+ * gait-based: an amble while wandering, a trot to keep up, and a real gallop when it has fallen behind.
+ * The pet also stops short of you instead of walking into your legs, and it turns with a finite turn
+ * rate, so it banks into corners instead of snapping.
+ */
+export const PET_FOLLOW_START = 3.2;
+export const PET_FOLLOW_STOP = 1.5;
+export const PET_WANDER_RADIUS = 4.6;
+export const PET_WALK_SPEED = 1.6;
+export const PET_TROT_SPEED = 3.6;
+export const PET_GALLOP_SPEED = 5.4;
+/** Radians per second the body may rotate; limits the snap when the target flips. */
+export const PET_TURN_RATE = 6.5;
 export const PET_SEPARATION = 0.9;
 export const PET_SAFE_MARGIN = 1.4;
 
@@ -114,11 +126,25 @@ export function stepPet(motion: PetMotion, player: PetPoint, dt: number, now: nu
   let x = motion.x;
   let z = motion.z;
   let hop = motion.hop;
-  const speed = mode === 'follow' ? PET_TROT_SPEED : PET_WALK_SPEED;
-  const goalDistance = Math.hypot(targetX - x, targetZ - z);
+  // Gait by distance: amble, trot, then a gallop when the pet is properly behind.
+  const speed = mode === 'follow'
+    ? (distanceToPlayer > 7 ? PET_GALLOP_SPEED : distanceToPlayer > 3.6 ? PET_TROT_SPEED : PET_WALK_SPEED * 1.4)
+    : PET_WALK_SPEED;
+  let goalDistance = Math.hypot(targetX - x, targetZ - z);
+
+  // Turn rate: the heading eases toward the walk direction, and the pet slows down while it pivots.
+  const desired = goalDistance > 0.001 ? Math.atan2(targetZ - z, targetX - x) : motion.heading;
+  let delta = desired - motion.heading;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  const maxTurn = PET_TURN_RATE * Math.max(0, Math.min(0.05, dt));
+  const turn = Math.max(-maxTurn, Math.min(maxTurn, delta));
+  const heading = motion.heading + turn;
+  const pivoting = Math.abs(delta) > 1.2;
 
   if (mode === 'follow' || (mode === 'wander' && goalDistance > 0.15)) {
-    const stepLength = speed * Math.max(0, Math.min(0.05, dt));
+    const pace = pivoting ? speed * 0.35 : speed;
+    const stepLength = pace * Math.max(0, Math.min(0.05, dt));
     const ratio = goalDistance > 0 ? Math.min(1, stepLength / goalDistance) : 0;
     const nextX = x + (targetX - x) * ratio;
     const nextZ = z + (targetZ - z) * ratio;
@@ -140,10 +166,7 @@ export function stepPet(motion: PetMotion, player: PetPoint, dt: number, now: nu
     targetZ = z;
     waitUntil = now + 900 + hash(seed + 17) * 2200;
   }
-
-  const heading = mode === 'idle'
-    ? motion.heading
-    : Math.atan2(targetZ - z, targetX - x);
+  goalDistance = Math.hypot(targetX - x, targetZ - z);
 
   return {
     ...motion,

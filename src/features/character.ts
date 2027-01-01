@@ -175,6 +175,14 @@ class Builder {
   normals: number[] = [];
   colours: number[] = [];
   indices: number[] = [];
+  /** Batch 20 §4: the body part each vertex belongs to, so skinning can be restricted per region. */
+  parts: string[] = [];
+  private part = 'torso';
+
+  /** Every vertex pushed after this call is tagged with `name` (see BONE_PART_ALLOW). */
+  setPart(name: string): void {
+    this.part = name;
+  }
 
   private pushRing(points: THREE.Vector3[], normals: THREE.Vector3[], colour: THREE.Color): number[] {
     const base = this.positions.length / 3;
@@ -184,6 +192,7 @@ class Builder {
       this.positions.push(point.x, point.y, point.z);
       this.normals.push(normal.x, normal.y, normal.z);
       this.colours.push(colour.r, colour.g, colour.b);
+      this.parts.push(this.part);
     }
     return Array.from({ length: points.length }, (_, index) => base + index);
   }
@@ -227,6 +236,7 @@ class Builder {
       this.positions.push(at.x, at.y, at.z);
       this.normals.push(normal.x, normal.y, normal.z);
       this.colours.push(colour.r, colour.g, colour.b);
+      this.parts.push(this.part);
       for (let i = 0; i < radial; i += 1) this.indices.push(centreIndex, ring[i], ring[(i + 1) % radial]);
     };
     cap(rows[0], from.clone(), axis.clone().negate());
@@ -287,6 +297,7 @@ class Builder {
         this.positions.push(centre.x + corner[0], centre.y + corner[1], centre.z + corner[2]);
         this.normals.push(normal[0], normal[1], normal[2]);
         this.colours.push(colour.r, colour.g, colour.b);
+        this.parts.push(this.part);
       }
       const base = this.positions.length / 3;
       this.indices.push(base - 3, base - 2, base - 1);
@@ -327,46 +338,63 @@ function paintBody(profile: CharacterProfile, quality: Quality): { geometry: THR
   const torsoTop = m.shoulderHeight;
   const depth = profile.bodyDepth;
 
+  // Batch 20 §4: every vertex is tagged with the body part it belongs to. The tags drive skinning
+  // (a torso vertex can only ever be weighted to the spine chain), which is what stops the shirt hem
+  // from being dragged up by the hands during a jump.
+  //
   // Pelvis and thighs are one continuous silhouette: a wide tube up into an elliptical hip block.
-  builder.tube(v(0, torsoBottom - 0.06 * profile.height, 0), v(0, torsoBottom + m.hipHeight * 0.16, 0), 0.15 * girth + profile.waist * 0.02, 0.155 * girth + profile.waist * 0.02, radial, ringCount, trousers, 1.45, depth / 0.35);
-  // Torso: chest flares to the shoulder line, narrows at the waist.
-  builder.tube(v(0, torsoBottom + m.hipHeight * 0.16, 0), v(0, torsoTop, 0), 0.145 * girth + profile.waist * 0.03, 0.165 * girth, radial, ringCount + 1, shirt, 1.5 + profile.waist * 0.25, (depth / 0.35) * 1.05);
-  // Chest cap and shoulder yoke, so the shoulder joints sit inside the body rather than beside it.
-  builder.sphere(v(0, torsoTop - 0.02, 0), 0.115 * girth, shirt, radial, Math.max(6, ringCount), 1.9 + profile.waist * 0.2, 0.72, (depth / 0.35) * 1.1);
-  builder.sphere(v(0, torsoBottom + m.hipHeight * 0.16, 0), 0.13 * girth + profile.waist * 0.02, trousers, radial, Math.max(6, ringCount), 1.5, 0.66, depth / 0.35);
-  // Belt.
-  builder.tube(v(0, torsoBottom + m.hipHeight * 0.2, 0), v(0, torsoBottom + m.hipHeight * 0.26, 0), 0.152 * girth, 0.15 * girth, radial, 1, belt, 1.5, depth / 0.35);
-  // Neck.
+  builder.setPart('hips');
+  builder.tube(v(0, torsoBottom - 0.06 * profile.height, 0), v(0, torsoBottom + m.hipHeight * 0.16, 0), 0.15 * girth + profile.waist * 0.02, 0.155 * girth + profile.waist * 0.02, radial, ringCount, trousers, 1.3, depth / 0.35);
+  // Torso: chest flares to the shoulder line, narrows at the waist. The silhouette is narrower than
+  // before, so the arms read as arms instead of merging into a barrel.
+  builder.setPart('torso');
+  builder.tube(v(0, torsoBottom + m.hipHeight * 0.16, 0), v(0, torsoTop, 0), 0.145 * girth + profile.waist * 0.03, 0.165 * girth, radial, ringCount + 1, shirt, 1.28 + profile.waist * 0.2, (depth / 0.35) * 1.02);
+  builder.sphere(v(0, torsoTop - 0.02, 0), 0.115 * girth, shirt, radial, Math.max(6, ringCount), 1.62 + profile.waist * 0.18, 0.72, (depth / 0.35) * 1.06);
+  builder.sphere(v(0, torsoBottom + m.hipHeight * 0.16, 0), 0.13 * girth + profile.waist * 0.02, trousers, radial, Math.max(6, ringCount), 1.32, 0.66, depth / 0.35);
+  // Collar: a thin band at the throat so the shirt ends on a seam instead of a floating sphere.
+  builder.tube(v(0, torsoTop - 0.02, 0), v(0, torsoTop + 0.045, 0), 0.075 * girth, 0.062 * girth, radial, 1, shirt, 1.15, 1.0);
+
+  builder.setPart('belt');
+  builder.tube(v(0, torsoBottom + m.hipHeight * 0.2, 0), v(0, torsoBottom + m.hipHeight * 0.26, 0), 0.152 * girth, 0.15 * girth, radial, 1, belt, 1.32, depth / 0.35);
+
+  builder.setPart('neck');
   builder.tube(v(0, torsoTop - 0.04, 0), v(0, m.headBase + 0.02, 0), 0.056 * girth, 0.05 * girth, radial, 2, skin);
 
-  // Head: skull, brow, nose, ears. Kept deliberately simple and stylised.
+  // Head: skull, brow, nose, ears, plus a hair cap and a small fringe.
+  builder.setPart('head');
   const headRadius = m.headHeight * 0.5;
   // Skull: taller than wide, with a jaw that tapers. The crown lands exactly at profile.height.
   builder.sphere(v(0, m.headCentre, 0), headRadius, skin, radial + 4, Math.max(8, ringCount * 2), 0.92, 1.0, 0.98);
   // Hair cap, flattened and sunk so it never pokes through the crown.
   builder.sphere(v(0, m.headCentre + headRadius * 0.3, -headRadius * 0.1), headRadius * 0.94, new THREE.Color(c.cloth).multiplyScalar(0.55), radial + 2, Math.max(6, ringCount), 0.98, 0.62, 1.0);
+  // Fringe: a short slab over the brow, angled forward.
+  builder.box(v(0, m.headCentre + headRadius * 0.42, headRadius * 0.56), v(headRadius * 1.3, headRadius * 0.34, headRadius * 0.4), new THREE.Color(c.cloth).multiplyScalar(0.62));
   builder.sphere(v(0, m.headCentre + headRadius * 0.02, headRadius * 0.92), headRadius * 0.2, skin, 10, 6, 1.1, 1.0, 1.0);
   builder.sphere(v(headRadius * 0.9, m.headCentre - headRadius * 0.05, 0), headRadius * 0.24, skin, 8, 6, 0.6, 1.0, 0.75);
   builder.sphere(v(-headRadius * 0.9, m.headCentre - headRadius * 0.05, 0), headRadius * 0.24, skin, 8, 6, 0.6, 1.0, 0.75);
 
   // Arms: clavicle, upper arm, forearm, palm, thumb. Radii taper so the silhouette is a limb, not a hose.
   for (const side of [1, -1] as const) {
+    builder.setPart(side > 0 ? 'armL' : 'armR');
     const sx = side * shoulderX;
     const clav = side * m.clavicle;
     builder.tube(v(clav, torsoTop, 0), v(sx, torsoTop - 0.01, 0), 0.075 * girth, 0.062 * girth, radial, 2, shirt, 1, 1);
     builder.sphere(v(sx, torsoTop - 0.01, 0), 0.068 * girth, shirt, radial, Math.max(6, ringCount), 1.05, 1.0, 1.0);
-    builder.tube(v(sx, torsoTop - 0.02, 0), v(sx, torsoTop - m.upperArm, 0), 0.06 * girth, 0.052 * girth, radial, ringCount, shirt);
-    builder.sphere(v(sx, torsoTop - m.upperArm, 0), 0.054 * girth, shirt, radial, Math.max(6, ringCount));
-    builder.tube(v(sx, torsoTop - m.upperArm, 0), v(sx, torsoTop - m.upperArm - m.lowerArm, 0), 0.05 * girth, 0.042 * girth, radial, ringCount, skin);
+    // Sleeve, ending in a cuff above the elbow.
+    builder.tube(v(sx, torsoTop - 0.02, 0), v(sx, torsoTop - m.upperArm * 0.82, 0), 0.062 * girth, 0.05 * girth, radial, ringCount, shirt);
+    builder.tube(v(sx, torsoTop - m.upperArm * 0.82, 0), v(sx, torsoTop - m.upperArm * 0.86, 0), 0.052 * girth, 0.05 * girth, radial, 1, new THREE.Color(c.shirt).multiplyScalar(0.82));
+    builder.sphere(v(sx, torsoTop - m.upperArm, 0), 0.052 * girth, skin, radial, Math.max(6, ringCount));
+    builder.tube(v(sx, torsoTop - m.upperArm * 0.86, 0), v(sx, torsoTop - m.upperArm - m.lowerArm, 0), 0.05 * girth, 0.04 * girth, radial, ringCount, skin);
     const wrist = torsoTop - m.upperArm - m.lowerArm;
     builder.sphere(v(sx, wrist, 0), 0.04 * girth, skin, radial, Math.max(6, ringCount));
     // Palm and thumb: a tool is gripped, not floated near a block.
-    builder.box(v(sx, wrist - m.hand * 0.5, 0.012), v(0.075 * girth, m.hand * 1.05, 0.055 * girth), skin);
+    builder.box(v(sx, wrist - m.hand * 0.5, 0.012), v(0.072 * girth, m.hand * 1.05, 0.052 * girth), skin);
     builder.tube(v(sx - side * 0.022, wrist - m.hand * 0.35, 0.02), v(sx - side * 0.04, wrist - m.hand * 0.7, 0.05), 0.015 * girth, 0.012 * girth, 7, 2, skin);
   }
 
-  // Legs.
+  // Legs: thigh, knee, calf, boot.
   for (const side of [1, -1] as const) {
+    builder.setPart(side > 0 ? 'legL' : 'legR');
     const hx = side * hipX;
     builder.tube(v(hx, torsoBottom + 0.01, 0), v(hx, torsoBottom - m.thigh, 0), 0.088 * girth, 0.07 * girth, radial, ringCount, trousers);
     builder.sphere(v(hx, torsoBottom - m.thigh, 0), 0.072 * girth, trousers, radial, Math.max(6, ringCount));
@@ -379,9 +407,12 @@ function paintBody(profile: CharacterProfile, quality: Quality): { geometry: THR
   }
 
   // Scarf: a short cloth strip at the throat, the one thing that moves on its own.
+  builder.setPart('scarf');
   builder.tube(v(0, m.headBase - 0.02, -0.02), v(0, m.headBase + 0.06, 0.02), 0.062, 0.058, radial, 1, cloth, 1.15, 1.0);
 
-  return { geometry: builder.build(), metrics: m };
+  const geometry = builder.build();
+  geometry.userData.parts = builder.parts.slice();
+  return { geometry, metrics: m };
 }
 
 /* ------------------------------------------------------------------ skin weights */
@@ -411,9 +442,46 @@ const distanceToSegment = (point: THREE.Vector3, a: THREE.Vector3, b: THREE.Vect
   return point.distanceTo(a.clone().addScaledVector(ab, t));
 };
 
+/**
+ * Batch 20 §4 — which bones a body part may be weighted to.
+ *
+ * Distance alone cannot separate a wide torso from arms that hang beside it (the old solver gave the
+ * shirt hem 6× more hand weight than spine weight, so the hem lifted 23 cm in a jump). Restricting each
+ * region to its own chain is what makes the shirt stay on the body.
+ */
+const BONE_PART_ALLOW: Record<string, string[]> = {
+  torso: ['pelvis', 'spine1', 'spine2', 'neck', 'clavicleL', 'clavicleR'],
+  hips: ['pelvis', 'spine1', 'thighL', 'thighR'],
+  belt: ['pelvis', 'spine1'],
+  neck: ['neck', 'head', 'spine2'],
+  head: ['head', 'neck'],
+  armL: ['clavicleL', 'upperArmL', 'lowerArmL', 'handL', 'spine2'],
+  armR: ['clavicleR', 'upperArmR', 'lowerArmR', 'handR', 'spine2'],
+  legL: ['pelvis', 'thighL', 'shinL', 'footL'],
+  legR: ['pelvis', 'thighR', 'shinR', 'footR'],
+  scarf: ['scarf', 'neck'],
+  bag: ['bag', 'spine1']
+};
+
+/** Bone indices a part is allowed to use, or undefined when the part has no restriction. */
+export function allowedBonesForPart(part: string, boneNames: string[]): Set<number> | undefined {
+  const allowed = BONE_PART_ALLOW[part];
+  if (!allowed) return undefined;
+  const set = new Set<number>();
+  boneNames.forEach((name, index) => { if (allowed.includes(name)) set.add(index); });
+  return set.size ? set : undefined;
+}
+
 /** Up to four influences, 1 / d^4 falloff, normalised to exactly 1. Exported for the weight tests. */
-export function skinWeightsFor(point: THREE.Vector3, segments: Segment[], maxInfluences = 4): { indices: number[]; weights: number[] } {
-  const scored = segments
+export function skinWeightsFor(
+  point: THREE.Vector3,
+  segments: Segment[],
+  maxInfluences = 4,
+  allowed?: Set<number>
+): { indices: number[]; weights: number[] } {
+  const candidates = allowed ? segments.filter(segment => allowed.has(segment.index)) : segments;
+  const pool = candidates.length ? candidates : segments;
+  const scored = pool
     .map(segment => ({ index: segment.index, distance: distanceToSegment(point, segment.a, segment.b) }))
     .sort((a, b) => a.distance - b.distance)
     .slice(0, maxInfluences);
@@ -466,13 +534,19 @@ export function buildCharacter(profile: CharacterProfile): CharacterRig {
   const skeleton = new THREE.Skeleton(ordered);
 
   const segments = boneSegments(spec);
+  const boneNames = spec.map(def => def.name);
+  const parts = (geometry.userData.parts as string[] | undefined) ?? [];
+  const allowedByPart = new Map<string, Set<number> | undefined>();
   const position = geometry.getAttribute('position') as THREE.BufferAttribute;
   const indices = new Uint16Array(position.count * 4);
   const weights = new Float32Array(position.count * 4);
   const point = new THREE.Vector3();
   for (let i = 0; i < position.count; i += 1) {
     point.set(position.getX(i), position.getY(i), position.getZ(i));
-    const { indices: boneIndices, weights: boneWeights } = skinWeightsFor(point, segments);
+    const part = parts[i] ?? 'torso';
+    if (!allowedByPart.has(part)) allowedByPart.set(part, allowedBonesForPart(part, boneNames));
+    const allowed = allowedByPart.get(part);
+    const { indices: boneIndices, weights: boneWeights } = skinWeightsFor(point, segments, 4, allowed);
     for (let slot = 0; slot < 4; slot += 1) {
       indices[i * 4 + slot] = boneIndices[slot] ?? 0;
       weights[i * 4 + slot] = boneWeights[slot] ?? 0;

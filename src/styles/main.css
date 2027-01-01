@@ -285,3 +285,17 @@ html:has(body.island-viewer-open){background:#102340}body.island-viewer-open{ove
 .game-jump span{text-shadow:0 2px 6px #0009}
 .game-jump:active,.game-jump.is-pressed{transform:scale(.94);background:radial-gradient(circle at 32% 28%,#3f8dbb,#123a5c);border-color:#ffe3a8}
 @media (max-height:380px){.game-jump{width:60px;height:60px}.game-look{bottom:32%}}
+
+/* Batch 20 §7: one thumb button that uses whatever tool is equipped. */
+.game-use{position:absolute;right:max(18px,calc(env(safe-area-inset-right) + 4px));bottom:calc(max(18px,env(safe-area-inset-bottom)) + 150px);min-width:74px;height:52px;padding:0 14px;border-radius:26px;border:1px solid #ffffff5c;background:#2f7d4ab8;color:#fff;font-weight:800;font-size:14px;letter-spacing:.02em;display:grid;place-items:center;pointer-events:auto;box-shadow:0 4px 14px #00000066;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.game-use:active{transform:scale(.96);background:#3f9a5ccc}
+@media (max-height:430px){.game-use{height:44px;min-width:64px;bottom:calc(max(14px,env(safe-area-inset-bottom)) + 128px)}}
+
+/* Batch 20 §10: reward chips (performance-friendly, removed after one animation). */
+.game-float{position:absolute;left:50%;top:calc(max(12px,env(safe-area-inset-top)) + 128px);transform:translateX(-50%);padding:8px 14px;border-radius:999px;font-weight:800;font-size:14px;letter-spacing:.01em;color:#08281a;background:#b6f2a3;box-shadow:0 6px 18px #001b;pointer-events:none;animation:game-float-rise 1.3s ease-out forwards}
+.game-float--coins{background:#ffe38a}
+.game-float--tool{background:#cfe4ff;color:#0b2540}
+.is-reduced-motion .game-float{animation:game-float-fade 1.2s ease-out forwards}
+@keyframes game-float-rise{0%{opacity:0;transform:translate(-50%,8px) scale(.94)}18%{opacity:1;transform:translate(-50%,0) scale(1)}75%{opacity:1}100%{opacity:0;transform:translate(-50%,-26px) scale(.98)}}
+@keyframes game-float-fade{0%{opacity:0}20%{opacity:1}100%{opacity:0}}
+@media (prefers-reduced-motion: reduce){.game-float{animation:game-float-fade 1.2s ease-out forwards}}

@@ -1,0 +1,99 @@
+name: Extract HabitIsland Batch 20 project ZIP
+
+# Batch 20 delivery item 2: a SEPARATE workflow that takes the complete project ZIP and lays it over
+# this repository, flat (no nested folder), without deleting anything that is already here.
+on:
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: 'Repository-relative path of the project ZIP'
+        required: true
+        default: 'HabitIsland-Batch20.zip'
+        type: string
+      zip_url:
+        description: 'Optional https URL to download the ZIP from instead of using a repository file'
+        required: false
+        default: ''
+        type: string
+      commit:
+        description: 'Commit the extracted files back to the workflow branch'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: habitisland-extract-batch20-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  extract:
+    name: Overlay the complete project
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Fetch the ZIP when a URL is given
+        if: ${{ inputs.zip_url != '' }}
+        env:
+          ZIP_URL: ${{ inputs.zip_url }}
+          ZIP_PATH: ${{ inputs.zip_path }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$(dirname "$ZIP_PATH")"
+          curl --fail --location --retry 3 --silent --show-error "$ZIP_URL" --output "$ZIP_PATH"
+          ls -l "$ZIP_PATH"
+
+      - name: Extract flat, safely, without deleting repository files
+        env:
+          ZIP_PATH: ${{ inputs.zip_path }}
+        run: |
+          set -euo pipefail
+          # The extractor is the same tested script the rest of the project uses
+          # (tests/*_test.py cover path traversal, wrappers, preservation and the size caps).
+          python3 scripts/extract_project.py "$ZIP_PATH"
+
+      - name: Verify the flattened layout
+        run: |
+          set -euo pipefail
+          test -f package.json || { echo "package.json is not at the repository root"; exit 1; }
+          test -d src || { echo "src/ is missing"; exit 1; }
+          test -f src/features/artDirection.ts || { echo "Batch 20 art-direction module is missing"; exit 1; }
+          test -f src/features/optimize.ts || { echo "Batch 20 static-merging module is missing"; exit 1; }
+          test -f src/features/feedback.ts || { echo "Batch 20 feedback module is missing"; exit 1; }
+          test -f tests/batch20.test.ts || { echo "Batch 20 tests are missing"; exit 1; }
+          test -f .github/workflows/build-apk.yml || { echo "the APK workflow is missing"; exit 1; }
+          echo "Top level:" && ls -1 | head -40
+          echo "No nested project folder:" && ! test -d HabitIsland && ! test -d habitisland
+
+      - name: Commit the extracted project
+        if: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Nothing changed; the repository already contains this project."
+          else
+            git commit -m "Extract HabitIsland Batch 20 project ZIP (flat overlay)"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo "### HabitIsland Batch 20 project extracted"
+            echo ""
+            echo "- ZIP: \`${{ inputs.zip_path }}\`"
+            echo "- Layout: flat in the repository root (no nested folder)"
+            echo "- Deletions: none (overlay only)"
+            echo "- Commit: \`${{ inputs.commit }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

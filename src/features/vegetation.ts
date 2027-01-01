@@ -14,7 +14,8 @@ export function grassTuftGeometry(bladeCount = 6, seed = 7): THREE.BufferGeometr
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
-  const greens = [new THREE.Color(0x6fa64a), new THREE.Color(0x8bbc55), new THREE.Color(0xb4b25c), new THREE.Color(0x5b8f3e)];
+  // Batch 20 §1: light, warm greens so a tuft reads as fresh grass, not as a dark spike.
+  const greens = [new THREE.Color(0x9ed46f), new THREE.Color(0xb2e084), new THREE.Color(0xcbdc8c), new THREE.Color(0x88c763)];
   for (let blade = 0; blade < bladeCount; blade += 1) {
     const angle = (blade / bladeCount) * Math.PI * 2 + random() * 0.6;
     const height = GRASS_BAND.min + random() * (GRASS_BAND.max - GRASS_BAND.min);
@@ -121,7 +122,7 @@ export function grassAtlasCanvas(size = 512): HTMLCanvasElement | undefined {
   if (!ctx) return undefined;
   ctx.clearRect(0, 0, size, size);
   const cell = size / GRASS_VARIANTS;
-  const palette = ['#5f9440', '#6ea44a', '#7fb254', '#4f7f36', '#93a851', '#a89a4e'];
+  const palette = ['#93cd68', '#a5d97c', '#b7e28f', '#84c55f', '#c9d98a', '#d3c878'];
   for (let variant = 0; variant < GRASS_VARIANTS; variant += 1) {
     const random = mulberry32(atlasSeed(variant));
     const x0 = variant * cell;
@@ -170,7 +171,7 @@ export function leafAtlasCanvas(size = 512): HTMLCanvasElement | undefined {
   ctx.clearRect(0, 0, size, size);
   const cols = 2;
   const cell = size / cols;
-  const palette = ['#3f7237', '#4d8340', '#5d9448', '#6ba452', '#34602e'];
+  const palette = ['#8cc267', '#9ccf74', '#aad97f', '#84bd60', '#79b257'];
   for (let variant = 0; variant < LEAF_VARIANTS; variant += 1) {
     const random = mulberry32(atlasSeed(variant + 40));
     const cx = (variant % cols) * cell + cell / 2;
@@ -282,27 +283,48 @@ export function canopyCardGeometry(blobs: CanopyBlob[], seed = 1): THREE.BufferG
   const uvs: number[] = [];
   const indices: number[] = [];
   const cell = 1 / 2;
+  const random = mulberry32(seed * 977 + 13);
+  const up = new THREE.Vector3(0, 1, 0);
   blobs.forEach((blob, index) => {
     const variant = (index + seed) % LEAF_VARIANTS;
     const u0 = (variant % 2) * cell + 0.01;
     const u1 = (variant % 2) * cell + cell - 0.01;
     const v0 = Math.floor(variant / 2) * cell + 0.01;
     const v1 = Math.floor(variant / 2) * cell + cell - 0.01;
-    const size = blob.r * 2.15;
-    for (let card = 0; card < 3; card += 1) {
-      const angle = (card / 3) * Math.PI + index * 0.4;
-      const dx = Math.cos(angle) * size * 0.5;
-      const dz = Math.sin(angle) * size * 0.5;
-      const nx = Math.sin(angle);
-      const nz = Math.cos(angle);
+    // Batch 20 §3: leaf clusters now sit *on* the crown surface instead of standing off it. Each card
+    // is a tangent patch a little wider than the blob, bent around the sphere, so the silhouette gets
+    // ragged without the "flattened leaf glued to a ball" look. The card is tilted outward and
+    // downward, the way leaves hang.
+    const patches = 4 + (Math.floor(random() * 3));
+    for (let card = 0; card < patches; card += 1) {
+      const azimuth = (card / patches) * Math.PI * 2 + random() * 0.7 + index * 0.35;
+      const polar = 0.25 + random() * 1.15; // radians from the top: never straight under the blob
+      const dir = new THREE.Vector3(
+        Math.sin(polar) * Math.cos(azimuth),
+        Math.cos(polar),
+        Math.sin(polar) * Math.sin(azimuth)
+      ).normalize();
+      const centre = new THREE.Vector3(blob.x, blob.y, blob.z).addScaledVector(dir, blob.r * 0.78);
+      centre.y -= blob.r * 0.06;
+      // Tangent basis, then a small droop so the patch follows the crown's curve.
+      const tangent = new THREE.Vector3().crossVectors(up, dir);
+      if (tangent.lengthSq() < 1e-5) tangent.set(1, 0, 0);
+      tangent.normalize();
+      const bitangent = new THREE.Vector3().crossVectors(dir, tangent).normalize();
+      const droop = 0.35;
+      const width = blob.r * (0.62 + random() * 0.22);
+      const height = blob.r * (0.5 + random() * 0.18);
+      const corner = (su: number, sv: number): [number, number, number] => {
+        const p = centre.clone()
+          .addScaledVector(tangent, su * width)
+          .addScaledVector(bitangent, sv * height * Math.cos(droop))
+          .addScaledVector(up, sv * height * Math.sin(droop) * 0.5 + Math.abs(su) * blob.r * 0.12);
+        return [p.x, p.y, p.z];
+      };
       const base = positions.length / 3;
-      positions.push(
-        blob.x - dx, blob.y - size * 0.42, blob.z - dz,
-        blob.x + dx, blob.y - size * 0.42, blob.z + dz,
-        blob.x + dx, blob.y + size * 0.52, blob.z + dz,
-        blob.x - dx, blob.y + size * 0.52, blob.z - dz
-      );
-      for (let vertex = 0; vertex < 4; vertex += 1) normals.push(nx * 0.4, 0.9, nz * 0.4);
+      const corners = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+      corners.forEach(point => positions.push(point[0], point[1], point[2]));
+      for (let vertex = 0; vertex < 4; vertex += 1) normals.push(dir.x * 0.55, dir.y * 0.55 + 0.5, dir.z * 0.55);
       uvs.push(u0, v1, u1, v1, u1, v0, u0, v0);
       indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
     }

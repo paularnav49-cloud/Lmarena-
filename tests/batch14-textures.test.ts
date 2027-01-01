@@ -104,9 +104,10 @@ test('the viewer applies textures and wind to the world instead of flat colours'
   // Batch 18: the land is one neutral detail material tinted per vertex by five biome pigments, so the
   // island theme now shows up in the palette rather than in a per-theme texture lookup.
   assert.match(text, /surfaceMaterial\(\{kind:'detail'/, 'terrain uses the neutral detail map set');
-  assert.match(text, /const dryGrowth=new THREE\.Color\(theme==='desert'/, 'desert palette exists');
-  assert.match(text, /const shoreSand=new THREE\.Color/, 'shore sand band exists');
-  assert.match(text, /const rockTint=new THREE\.Color/, 'slope rock blend exists');
+  // Batch 20 §2: the pigments come from the art-direction recipe instead of inline hex branches.
+  assert.match(text, /const dryGrowth=new THREE\.Color\(art\.dry\)/, 'dry growth pigment exists');
+  assert.match(text, /const shoreSand=new THREE\.Color\(art\.sand\)/, 'shore sand band exists');
+  assert.match(text, /const rockTint=new THREE\.Color\(art\.rock\)/, 'slope rock blend exists');
   assert.match(text, /grassCardGeometry\(/, 'grass uses atlas cards');
   assert.match(text, /InstancedMesh\(geometry,grassMaterial/, 'grass is instanced, not one mesh per blade');
   assert.match(text, /disposeTextures\(\)/, 'textures are released when the scene closes');
