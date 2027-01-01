@@ -2,7 +2,7 @@ import type { AppState, ConsumableId, ResourceId, SkillSlot, ToolId } from '../t
 import { catalogueItem } from './catalogue';
 import { locationOf } from './inventory';
 import { RESOURCES, work } from './world';
-import { equipTool, equippedTool, TOOLS, toolById, unequipTool } from './tools';
+import { equipTool, equippedTool, heldTool, TOOLS, toolById, unequipTool } from './tools';
 import { petById, PETS } from './living';
 
 /**
@@ -22,6 +22,8 @@ export interface ToolRow {
   slot: SkillSlot;
   islandId: string;
   equipped: boolean;
+  /** Batch 22 §1: this is the tool physically in the player's hand. */
+  held: boolean;
   /** Another tool in the same slot is equipped instead. */
   superseded: boolean;
 }
@@ -68,6 +70,7 @@ export function inventoryTools(state: AppState): ToolRow[] {
     .map(record => {
       const definition = toolById(record.id);
       const equipped = definition ? equippedTool(state, definition.slot)?.id === definition.id : false;
+      const held = definition ? heldTool(state)?.id === definition.id : false;
       return {
         id: record.id,
         name: definition?.name ?? record.id,
@@ -76,10 +79,11 @@ export function inventoryTools(state: AppState): ToolRow[] {
         slot: (definition?.slot ?? 'toolkit') as SkillSlot,
         islandId: definition?.islandId ?? record.islandId,
         equipped,
+        held,
         superseded: Boolean(definition) && !equipped && Boolean(equippedTool(state, definition!.slot))
       };
     })
-    .sort((a, b) => Number(b.equipped) - Number(a.equipped) || a.name.localeCompare(b.name));
+    .sort((a, b) => Number(b.held) - Number(a.held) || Number(b.equipped) - Number(a.equipped) || a.name.localeCompare(b.name));
 }
 
 export function inventoryResources(state: AppState): ResourceRow[] {

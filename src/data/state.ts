@@ -301,6 +301,12 @@ function sanitizeTools(value: unknown): AppState['tools'] {
     if (!definition || definition.slot !== slot) continue;
     equipped[definition.slot] = definition.id as ToolId;
   }
+  // Batch 22 §1: the held tool is validated against what the player still owns.
+  let held: AppState['tools']['held'];
+  if (typeof value.held === 'string' && owned[value.held as keyof typeof owned]) {
+    const definition = toolById(value.held);
+    if (definition) held = definition.id as AppState['tools']['held'];
+  }
   const purchases: AppState['tools']['purchases'] = [];
   const seen = new Set<string>();
   if (Array.isArray(value.purchases)) for (const raw of value.purchases) {
@@ -327,7 +333,9 @@ function sanitizeTools(value: unknown): AppState['tools'] {
   if (!owned['can.basic']) owned['can.basic'] = { id: 'can.basic', islandId: 'starter', tier: 0, purchasedAt: stamped };
   if (!equipped.hoe) equipped.hoe = 'hoe.basic';
   if (!equipped.can) equipped.can = 'can.basic';
-  return { owned, equipped, purchases };
+  // Batch 22 §1: a save with no held tool starts with the hoe in hand, matching the equipped map.
+  if (!held) held = equipped.hoe ?? equipped.can ?? (Object.keys(owned)[0] as AppState['tools']['held']);
+  return { owned, equipped, held, purchases };
 }
 
 export function sanitizeState(value: unknown, history?: unknown): AppState | null {

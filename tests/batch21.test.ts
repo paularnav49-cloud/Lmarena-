@@ -42,10 +42,10 @@ test('the hands have fingers and a thumb, the legs have knees and boots with sol
   const character = source('src/features/character.ts');
   assert.match(character, /\/\/ Four fingers\./, 'four fingers per hand');
   assert.match(character, /\/\/ Thumb, angled off the palm\./, 'a thumb is modelled');
-  assert.match(character, /builder\.box\(v\(sx, wristY - 0\.052/, 'a palm box holds the fingers');
+  assert.match(character, /builder\.box\(v\(sx, wristY - 0\.056/, 'a big palm box holds the fingers');
   assert.match(character, /sphere\(v\(hx, torsoBottom - m\.thigh/, 'the knee is a real joint');
-  assert.match(character, /builder\.box\(v\(hx, 0\.026, 0\.040\)/, 'boots have a sole plate');
-  assert.match(character, /builder\.box\(v\(hx, 0\.098, 0\.140\)/, 'boots have a toe cap');
+  assert.match(character, /builder\.box\(v\(hx, 0\.028, 0\.030\)/, 'boots have a sole plate');
+  assert.match(character, /builder\.box\(v\(hx, 0\.112, 0\.142\)/, 'boots have a toe cap');
 });
 
 test('the head has a readable face: eye white, iris, pupil, brow and mouth', () => {
@@ -55,7 +55,7 @@ test('the head has a readable face: eye white, iris, pupil, brow and mouth', () 
   assert.match(character, /\/\/ Mouth line\./, 'a mouth line exists');
   assert.match(character, /\/\/ Cheeks and jaw/, 'cheeks and jaw widen the face');
   assert.match(character, /\/\/ Hair: a wide cap/, 'hair is a wide cap, not a flat cream lid');
-  assert.match(character, /1\.16, 1\.0, 1\.04\)/, 'the skull is wider than it is deep (chunky head)');
+  assert.match(character, /1\.20, 1\.0, 1\.04\)/, 'the skull is wider than it is deep (chunky head)');
 });
 
 test('the chunky character still fits the pinned 1.80 m / 0.55 m envelope', () => {
@@ -153,7 +153,7 @@ test('the bottom strip is a hotbar of tools and bought supplies', () => {
 test('selecting a slot equips a tool, and Use follows the selection', () => {
   const game = source('src/features/game3d.ts');
   assert.match(game, /const selectHotbar = \(kind: string, id: string\)/, 'slots can be selected');
-  assert.match(game, /mutate\(state => equipTool\(state, pick\.id as never\)\)/, 'a tool slot equips the tool');
+  assert.match(game, /mutate\(state => holdTool\(state, pick\.id\)\)/, 'a tool slot puts the tool in the hand');
   assert.match(game, /if\(a==='use-tool'\)\{[\s\S]{0,420}nearbyTargets\(gameState,x,z\)/, 'Use acts on the selected supply near a target');
   assert.match(game, /workApiRef\.useEquippedTool\(\)/, 'Use still runs the equipped tool through the claim path');
   assert.match(game, /hotbarRefresh=renderHotbar/, 'the bar re-renders whenever state changes');
@@ -177,7 +177,7 @@ test('the sea carries a teal ramp, short crests and a cool horizon', () => {
   const ocean = source('src/features/ocean.ts');
   assert.match(ocean, /uShallow: \{ value: new THREE\.Color\(0x49bfc0\) \}/, 'shallows are turquoise');
   assert.match(ocean, /uDeep: \{ value: new THREE\.Color\(0x0b3556\) \}/, 'open water is deep blue');
-  assert.match(ocean, /uHaze: \{ value: new THREE\.Color\(0x9fbdc8\) \}/, 'distance cools instead of turning cream');
+  assert.match(ocean, /uHaze: \{ value: new THREE\.Color\(0x7fa6b4\) \}/, 'distance cools into deeper water instead of cream');
   // Four wave trains whose wavelengths crest within a phone-sized view of the shore.
   assert.match(ocean, /34\.0, 0\.6, 0\.26/, 'a long 34 m swell');
   assert.match(ocean, /21\.0, 0\.8, 0\.17/, 'a 21 m swell');

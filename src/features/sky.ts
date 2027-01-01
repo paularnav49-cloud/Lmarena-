@@ -69,9 +69,12 @@ export function skyTexture(quality: Quality): HTMLCanvasElement | undefined {
   gradient.addColorStop(0.46, '#93c2e4');
   gradient.addColorStop(0.5, '#c8dee6');
   gradient.addColorStop(0.54, '#c2d9df');
-  gradient.addColorStop(0.68, '#cfdcdc');
-  gradient.addColorStop(0.86, '#dfe2da');
-  gradient.addColorStop(1, '#cfd6d6');
+  // Below the equator the dome is the sea, not a pale floor: anything the ocean ring does not cover
+  // still reads as distant water instead of off-white haze (Batch 22 §3).
+  gradient.addColorStop(0.56, '#8fb2be');
+  gradient.addColorStop(0.66, '#3b7286');
+  gradient.addColorStop(0.8, '#1c4d63');
+  gradient.addColorStop(1, '#123c50');
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, width, height);
 

@@ -95,8 +95,34 @@ export const EQUIPPED_FALLBACK: Record<SkillSlot, string> = {
 export function equipTool(state: AppState, id: ToolId): AppState {
   const definition = toolById(id);
   if (!definition || !ownsTool(state, id)) return state;
-  if (state.tools.equipped[definition.slot] === id) return state;
-  return { ...state, tools: { ...state.tools, equipped: { ...state.tools.equipped, [definition.slot]: id } } };
+  if (state.tools.equipped[definition.slot] === id && state.tools.held === id) return state;
+  return {
+    ...state,
+    tools: {
+      ...state.tools,
+      equipped: { ...state.tools.equipped, [definition.slot]: id },
+      held: id
+    }
+  };
+}
+
+/**
+ * Batch 22 §1: put a tool in the hand. This is what the hotbar and the bag's Hold button call: the
+ * tool is also equipped in its own slot (so its effects apply), but the hand follows this field even
+ * when another slot's tool is higher in some legacy priority order.
+ */
+export function holdTool(state: AppState, id: ToolId | string): AppState {
+  const definition = toolById(id);
+  if (!definition || !ownsTool(state, id)) return state;
+  return equipTool(state, definition.id as ToolId);
+}
+
+/** The tool the player is holding, with a stable fallback for saves made before `held` existed. */
+export function heldTool(state: AppState): ToolDefinition | undefined {
+  const explicit = state.tools?.held ? toolById(state.tools.held) : undefined;
+  if (explicit && ownsTool(state, explicit.id)) return explicit;
+  const fallback = equippedTools(state).sort((a, b) => b.tier - a.tier)[0];
+  return fallback;
 }
 
 /** The tool the player is holding for a slot, if any (Batch 17: work uses the equipped tool only). */

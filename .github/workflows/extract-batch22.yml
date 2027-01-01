@@ -1,0 +1,60 @@
+name: Extract HabitIsland Batch 22 project ZIP
+
+# Batch 22 delivery item 2: a SEPARATE workflow that takes the complete project ZIP and lays it over
+# this repository, flat (no nested folder), without deleting anything that is already here.
+on:
+  workflow_dispatch:
+    inputs:
+      zip_path:
+        description: 'Repository-relative path of the project ZIP'
+        required: true
+        default: 'HabitIsland-Batch22.zip'
+        type: string
+      zip_url:
+        description: 'Optional https URL to download the ZIP from instead of using a repository file'
+        required: false
+        default: ''
+        type: string
+      commit:
+        description: 'Commit the extracted files back to the workflow branch'
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Resolve archive
+        id: resolve
+        run: |
+          set -euo pipefail
+          if [ -n "${{ inputs.zip_url }}" ]; then
+            curl -fsSL "${{ inputs.zip_url }}" -o /tmp/batch22.zip
+            echo "archive=/tmp/batch22.zip" >> "$GITHUB_OUTPUT"
+          else
+            test -f "${{ inputs.zip_path }}"
+            echo "archive=${{ inputs.zip_path }}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Extract flat over the repository
+        run: |
+          set -euo pipefail
+          unzip -o -q "${{ steps.resolve.outputs.archive }}" -d /tmp/batch22
+          if [ -d /tmp/batch22/HabitIsland-Batch22 ]; then SRC=/tmp/batch22/HabitIsland-Batch22; else SRC=/tmp/batch22; fi
+          (cd "$SRC" && tar -cf - .) | tar -xf -
+          rm -rf /tmp/batch22
+      - name: Commit
+        if: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          git config user.name 'batch22-bot'
+          git config user.email 'batch22-bot@users.noreply.github.com'
+          git add -A
+          git diff --cached --quiet || git commit -m "Batch 22: extract project ZIP over the repository"
+          git push

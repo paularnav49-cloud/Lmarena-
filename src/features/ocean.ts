@@ -155,7 +155,7 @@ const fragmentShader = /* glsl */ `
     float foamBand = 1.0 - smoothstep(0.1, 2.6 + foamB * 2.4, d);
     float foam = smoothstep(0.34, 0.82, foamField + foamBand * 0.45) * foamBand;
     foam += (1.0 - smoothstep(3.0, 7.5, d)) * 0.22 * smoothstep(0.3, 0.75, foamA);
-    foam += smoothstep(0.55, 1.05, vCrest * 2.2) * 0.3 * smoothstep(0.35, 0.8, foamB);
+    foam += smoothstep(0.42, 0.95, vCrest * 2.6) * 0.34 * smoothstep(0.35, 0.8, foamB);
     foam *= uFoamStrength;
     water = mix(water, uFoam, clamp(foam, 0.0, 0.92));
 
@@ -164,10 +164,12 @@ const fragmentShader = /* glsl */ `
     float haze = smoothstep(150.0, 340.0, viewDistance);
     // The far sea cools toward a blue-grey air tone instead of dissolving into the warm sky, so there
     // is always a visible waterline between sea and horizon.
-    water = mix(water, uHaze, haze * 0.55);
+    water = mix(water, uHaze, haze * 0.5);
 
     // Gentle specular sheen on crests, so the waves read even without the sun glint.
-    water += vec3(0.02, 0.035, 0.045) * clamp(vCrest * 2.0, 0.0, 1.0);
+    // Batch 22 §3: crest bands carry a little of their own light, so rows of swells read as rows even
+    // without the sun glint.
+    water += vec3(0.05, 0.075, 0.085) * clamp(vCrest * 2.6, 0.0, 1.0);
 
     // Manual ACES-style shoulder plus sRGB transfer. ShaderMaterial does not receive the renderer's
     // tone-mapping chunks, so the ocean applies the same look itself and stays consistent.
@@ -177,10 +179,51 @@ const fragmentShader = /* glsl */ `
   }
 `;
 
+/**
+ * Batch 22 §3: a radial sea that reaches the sky dome.
+ *
+ * The old plane was 620 m square, so it stopped ~310 m from the player while the dome continued to
+ * 600 m — everything past the plane's edge was the dome's pale underside, which is exactly what the
+ * player described as "sea and sky merge into off-white". Rings get denser toward the island (so the
+ * near waves keep their detail) and the outer ring sits just inside the dome.
+ */
+function ringOceanGeometry(segments: number, radius: number, rings: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const ringRadii: number[] = [];
+  for (let ring = 0; ring <= rings; ring += 1) {
+    const t = ring / rings;
+    // A small inner radius instead of a collapsed centre point: no degenerate triangles under the island.
+    ringRadii.push(0.5 + (radius - 0.5) * Math.pow(t, 2.1));
+  }
+  for (let ring = 0; ring <= rings; ring += 1) {
+    const r = ringRadii[ring];
+    for (let segment = 0; segment < segments; segment += 1) {
+      const angle = (segment / segments) * Math.PI * 2;
+      positions.push(Math.cos(angle) * r, 0, Math.sin(angle) * r);
+    }
+  }
+  for (let ring = 0; ring < rings; ring += 1) {
+    for (let segment = 0; segment < segments; segment += 1) {
+      const next = (segment + 1) % segments;
+      const a = ring * segments + segment;
+      const b = ring * segments + next;
+      const c = (ring + 1) * segments + segment;
+      const d = (ring + 1) * segments + next;
+      // Winding must face +Y: the sea is drawn FrontSide, and a reversed ring would vanish.
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 export function createOcean(options: OceanOptions): OceanRig {
   const segments = SEGMENTS[options.quality] ?? SEGMENTS.medium;
-  const geometry = new THREE.PlaneGeometry(620, 620, segments, segments);
-  geometry.rotateX(-Math.PI / 2);
+  const geometry = ringOceanGeometry(segments, 596, options.quality === 'low' ? 48 : options.quality === 'medium' ? 80 : 104);
 
   const islands = options.islands.slice(0, MAX_ISLANDS);
   const packed = Array.from({ length: MAX_ISLANDS }, (_, index) => {
@@ -201,7 +244,7 @@ export function createOcean(options: OceanOptions): OceanRig {
       uFoamMap: { value: options.foamMap ?? fallbackFoam },
       uNormalScale: { value: 0.85 },
       uFoamStrength: { value: 1 },
-      uAmplitude: { value: options.quality === 'low' ? 0.8 : 1.15 },
+      uAmplitude: { value: options.quality === 'low' ? 0.85 : 1.3 },
       uSunDir: { value: new THREE.Vector3(options.sunDirection.x, options.sunDirection.y, options.sunDirection.z).normalize() },
       uSunColor: { value: new THREE.Color(0xffd9a0) },
       // Batch 21 §4: a real water ramp — turquoise shallows, teal shelf, deep blue offshore — and a
@@ -211,7 +254,7 @@ export function createOcean(options: OceanOptions): OceanRig {
       uDeep: { value: new THREE.Color(0x0b3556) },
       uSky: { value: new THREE.Color(0x5b9fd4) },
       uHorizon: { value: new THREE.Color(0xa8c6cf) },
-      uHaze: { value: new THREE.Color(0x9fbdc8) },
+      uHaze: { value: new THREE.Color(0x7fa6b4) },
       uFoam: { value: new THREE.Color(0xeef6f4) },
       uIsland: { value: packed },
       uIslandCount: { value: islands.length }

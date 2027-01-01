@@ -183,7 +183,17 @@ export type ToolId =
   | 'extractor.basic' | 'tool.transform' | 'extractor.advanced' | 'toolkit.crystal';
 export interface ToolRecord { id: ToolId; islandId: string; tier: 0 | 1 | 2; purchasedAt: string; upgradedFrom?: ToolId; }
 export interface ToolPurchase { id: string; toolId: ToolId; xp: number; at: string; requestId?: string; }
-export interface ToolState { owned: Partial<Record<ToolId, ToolRecord>>; equipped: Partial<Record<SkillSlot, ToolId>>; purchases: ToolPurchase[]; }
+export interface ToolState {
+  owned: Partial<Record<ToolId, ToolRecord>>;
+  equipped: Partial<Record<SkillSlot, ToolId>>;
+  /**
+   * Batch 22 §1: the ONE tool in the player's hand. The per-slot `equipped` map stays (it carries the
+   * effects of every tool you own), but the hand, the hotbar highlight and the bag's "Held" badge all
+   * read this field, so tapping a tool always changes what you are holding.
+   */
+  held?: ToolId;
+  purchases: ToolPurchase[];
+}
 export interface WorkProgress { activityId: string; targetKey: string; startedAt: string; endsAt: string; url?: string; }
 export interface WorkClaim {
   key: string; activityId: string; targetKey: string; at: string; bucket: string;

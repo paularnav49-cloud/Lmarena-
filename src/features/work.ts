@@ -285,12 +285,13 @@ export function satchelPanel(state: AppState): string {
   const items = inventoryItems(state);
   const pets = inventoryPets(state);
   const equipped = tools.filter(tool => tool.equipped);
-  const toolRow = (tool: ReturnType<typeof inventoryTools>[number]): string => `<article class="bag-row ${tool.equipped ? 'is-equipped' : ''}" data-bag-row="tool-${tool.id}">
+  // Batch 22 §1: exactly one tool is Held; the rest are Carried. "Hold" is what changes the hand,
+  // "Use" is what performs work next to a target — the two were tangled together before.
+  const toolRow = (tool: ReturnType<typeof inventoryTools>[number]): string => `<article class="bag-row ${tool.held ? 'is-held' : tool.equipped ? 'is-equipped' : ''}" data-bag-row="tool-${tool.id}">
       <span class="bag-row__icon" aria-hidden="true">${toolObjectIcon(toolIcon(tool.slot, TOOLS.find(entry => entry.id === tool.id)?.tier ?? 0), tool.slot, 34)}</span>
-      <div class="bag-row__copy"><strong>${escapeHtml(tool.name)}${tool.equipped ? ' <span class="badge">Equipped</span>' : ''}</strong><small>${escapeHtml(tool.effect)}</small><small class="muted">${escapeHtml(islandDefinition(tool.islandId)?.name ?? tool.islandId)} · ${escapeHtml(tool.slot)} slot${tool.superseded ? ' · another tool is in hand' : ''}</small></div>
+      <div class="bag-row__copy"><strong>${escapeHtml(tool.name)} <span class="badge ${tool.held ? 'badge--held' : ''}">${tool.held ? 'Held' : 'Carried'}</span></strong><small>${escapeHtml(tool.effect)}</small><small class="muted">${escapeHtml(islandDefinition(tool.islandId)?.name ?? tool.islandId)} · ${escapeHtml(tool.slot)} slot</small></div>
       <div class="button-row">
-        ${tool.equipped ? `<button type="button" class="button button--primary" data-action="tool-use" data-id="${tool.id}">Use</button>` : ''}
-        <button type="button" class="button button--${tool.equipped ? 'secondary' : 'primary'}" data-action="${tool.equipped ? 'tool-unequip' : 'tool-equip'}" data-id="${tool.id}" ${tool.equipped ? `data-slot="${tool.slot}"` : ''}>${tool.equipped ? 'Put down' : 'Equip'}</button>
+        ${tool.held ? `<button type="button" class="button button--primary" data-action="tool-use" data-id="${tool.id}">Use</button>` : `<button type="button" class="button button--primary" data-action="tool-equip" data-id="${tool.id}">Hold</button>`}
       </div>
     </article>`;
   const resourceRow = (row: ReturnType<typeof inventoryResources>[number]): string => {

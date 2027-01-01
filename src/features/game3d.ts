@@ -10,7 +10,7 @@ import { reservedTile } from '../data/island';
 import { cropState, farmPlots, nodeState, positionedNodes } from '../data/world';
 import { stationsFor } from '../data/activities';
 import { nearbyTargets, wireGameWork, type GameWorkApi } from './gamework';
-import { equipTool, equippedTool, toolById } from '../data/tools';
+import { heldTool as heldToolOf, holdTool, toolById } from '../data/tools';
 import { toolGlyph } from './toolglyph';
 import { CONSUMABLES } from '../data/inventoryview';
 import { applyLook, clampDistance, smoothingFor, wrapYaw } from './camera';
@@ -30,7 +30,6 @@ import { createOcean } from './ocean';
 import { canopyCardGeometry, canopyOffsets, canopyShellGeometry, disposeFoliage, grassAtlasTexture, grassCardGeometry, grassTuftGeometry, irregularRockGeometry, leafAtlasTexture, GRASS_VARIANTS } from './vegetation';
 import { STARTER_HOUSE, STARTER_POND, inApproachZone, pruneApproachObstacles, starterHouseYaw, starterObstacles } from './placements';
 import { barrierAt, bridgesFrom, enteredIsland, groundAt, backgroundIslands, relativeCenter, terrainHeight, walkableAt, OCEAN_Y, worldIsland, WALK_RADIUS, ISLAND_RADIUS, COAST_RADIUS, COAST_SKIRT_RADIUS } from '../data/worldmap';
-import { equippedTools } from '../data/tools';
 import { purchaseIsland } from '../data/islands';
 import { selectIsland } from '../data/islands';
 import { petById, petPlacementError, placePetAt } from '../data/living';
@@ -55,6 +54,13 @@ export interface Game3dOptions {
 }
 /** What the host gets back: the scene graph, the renderer and a stop handle (used by tests). */
 export interface Game3dHandle { scene: THREE.Scene; renderer: THREE.WebGLRenderer; player: THREE.Group; stop: () => void; }
+
+/**
+ * Batch 22 §7: true while a rebuild is expected. A restart tears the game down and builds it again in
+ * a later microtask, so the loading card must survive that gap — but it must not survive leaving the
+ * game completely.
+ */
+let islandLoadingPending = false;
 
 export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>void, exit:()=>void, restart?:()=>void, options:Game3dOptions = {}):Game3dHandle|undefined{
  stopGame3d(); const root=document.querySelector<HTMLElement>('.game3d');const canvas=root?.querySelector<HTMLCanvasElement>('canvas');if(!root||!canvas)return;let selectedPet=root.dataset.petId||undefined;
@@ -231,6 +237,18 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  const decorBatch=new THREE.Group();worldDecor.add(decorBatch);
  const gateGroups=new Map<string,THREE.Group>();
  const islandName=(id:string)=>worldIsland(id)?.name??id;
+ // Batch 22 §7: island travel used to blank the screen (and could show the app's portrait layout for a
+ // second). A full-screen landscape card names the destination and stays up until the new island has
+ // drawn its first frame.
+ const showIslandLoading=(id:string)=>{
+   islandLoadingPending = true;
+   let card=document.querySelector<HTMLElement>('.game-loading');
+   if(!card){document.body.insertAdjacentHTML('beforeend',`<div class="game-loading" role="status" aria-live="polite"><div class="game-loading__card"><span class="game-loading__eyebrow">Sailing to</span><strong class="game-loading__name"></strong><span class="game-loading__hint">Building the island…</span><span class="game-loading__dots" aria-hidden="true"><i></i><i></i><i></i></span></div></div>`);card=document.querySelector<HTMLElement>('.game-loading')}
+   const name=card?.querySelector<HTMLElement>('.game-loading__name');if(name)name.textContent=islandName(id);
+ };
+ const hideIslandLoading=()=>{islandLoadingPending=false;document.querySelector<HTMLElement>('.game-loading')?.remove()};
+ showIslandLoading(state.islands.activeId);
+ document.body.classList.add('is-game-mode');
  const bgPalette:Record<string,number>=Object.fromEntries(Object.entries(THEMES).map(([id,recipe])=>[id,recipe.land]));
  const bgLeaf=new THREE.MeshStandardMaterial({color:themeArt('green').foliageDeep,roughness:.95}),bgWood=new THREE.MeshStandardMaterial({color:themeArt('green').trunk,roughness:.9});
  for(const bg of backgroundIslands(state)){
@@ -526,6 +544,9 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
      solids.push({x:px,z:pz,r:collisionRadius('rock',radius)});
    }
    if(kind!=='tree')mergeStaticMeshes(prop);
+   // Batch 22 §8: a trunk between the camera and the player used to take over the screen. Trees are
+   // occluders now, so the spring arm pulls in / lifts over them instead.
+   if(kind==='tree')cameraBlockers.push(prop);
    prop.position.set(px,yy,pz);prop.rotation.y=unit(i*11)*Math.PI*2;island.add(prop);
  }
  // Batch 20 §11: the island visibly answers to your habits. Lifetime completions raise a vitality
@@ -641,6 +662,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    : applyWind(new THREE.MeshStandardMaterial({vertexColors:true,roughness:.92,metalness:0,side:THREE.DoubleSide,envMapIntensity:.4}),WIND_PRESETS.grass);
  const grassVariants=grassAtlas?3:1;
  const nearCount=Math.round(profile.grassTufts*0.62),farCount=Math.round(profile.grassTufts*0.38);
+ const grassCoverage=theme==='green'?1:theme==='crystal'?0.6:theme==='snow'?0.28:0.04;
  const fields:THREE.InstancedMesh[]=[];
  for(let variant=0;variant<grassVariants;variant+=1){
    const geometry=grassAtlas?grassCardGeometry(variant%GRASS_VARIANTS,0.3,0.5):grassTuftGeometry(quality==='low'?4:quality==='medium'?6:7);
@@ -657,6 +679,9 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    const r=near?0.9+unit(i*3.1)*5.9:7.1+unit(i*3.1)*9.8;
    const gx=Math.cos(a)*r,gz=Math.sin(a)*r;
    if(r>WALK_RADIUS-1.35||placed.some(p=>Math.hypot(gx-(p.x-3.5)*1.25,gz-(p.y-3.5)*1.25)<1.2))continue;
+   // Batch 22 §6: grass belongs to green and crystal ground. Desert and volcanic islands had green
+   // crossed cards littering bare sand and lava rock; snow keeps a quarter coverage of frost grass.
+   if(unit(i*9.13+3)>grassCoverage)continue;
    grassDummy.position.set(gx,surfaceAtPoint(gx,gz)+0.005,gz);
    grassDummy.rotation.y=unit(i*5.3)*Math.PI*2;
    const size=0.82+unit(i*7.7)*0.62;
@@ -670,6 +695,8 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    // straw-yellow version the player saw on the lawn.
    const dry=unit(i*13.7);
    grassTint.setRGB(0.82+dry*0.18,0.88+dry*0.14,0.80+dry*0.12);
+   if(theme==='snow')grassTint.lerp(new THREE.Color(0xdfe9ea),0.55);
+   if(theme==='volcanic')grassTint.lerp(new THREE.Color(0x6b5f52),0.45);
    mesh.setColorAt(index,grassTint);
    usedPerVariant[variant]=index+1;
  }
@@ -807,8 +834,9 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  // Batch 17 §4: the equipped tool is attached to the right hand and swapped when the bag changes.
  const heldTool=new THREE.Group();heldTool.name='held-tool';rig.handR.add(heldTool);
  let heldSignature='';
- const refreshHeldTool=()=>{const equipped=equippedTools(gameState);const slotOrder=['axe','pickaxe','rod','hoe','hammer','can','sickle','shovel','drill','basket','tongs','extractor','transform','craft','toolkit'];
-   const primary=slotOrder.map(slot=>equipped.find(tool=>tool.slot===slot)).find(Boolean);
+ // Batch 22 §1: the hand shows the HELD tool. Tapping Watering Can must take the hoe out of the fist;
+ // the old fixed slot priority kept the hoe there no matter what the player tapped.
+ const refreshHeldTool=()=>{const primary=heldToolOf(gameState);
    const signature=primary?`${primary.id}:${primary.tier}`:'';
    if(signature===heldSignature)return;
    heldSignature=signature;
@@ -829,6 +857,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    const center=relativeCenter(gameState.islands.activeId,id);
    try{localStorage.setItem(savedKey(id),JSON.stringify({x:x-center.x,z:z-center.z,yaw,camYaw,camPitch}))}catch{}
    mutate(s=>selectIsland(s,id));
+   showIslandLoading(id);
    if(restart)restart();else showGameToast(`You are on ${islandName(id)}.`);
  };
  const closeDialog=()=>{root.querySelector('.game-dialog')?.remove();dialogIsland=undefined;if(interaction==='dialog')interaction=undefined};
@@ -878,11 +907,13 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
    if (!hotbar) return;
    const picks = hotbarPicks();
    if (hotbarPick && !picks.some(pick => pick.kind === hotbarPick!.kind && pick.id === hotbarPick!.id)) hotbarPick = undefined;
-   const equippedIds = new Set(Object.values(gameState.tools.equipped ?? {}) as string[]);
+   // Batch 22 §1: one bright slot only. Supplies are only bright after a tap; tools are bright when
+   // they are the tool actually in the player's hand.
+   const heldId = heldToolOf(gameState)?.id;
    hotbar.innerHTML = picks.length
      ? picks.map(pick => {
-         const active = hotbarPick ? hotbarPick.kind === pick.kind && hotbarPick.id === pick.id : pick.kind === 'tool' && equippedIds.has(pick.id);
-         const worn = pick.kind === 'tool' && equippedIds.has(pick.id);
+         const active = hotbarPick ? hotbarPick.kind === pick.kind && hotbarPick.id === pick.id : pick.kind === 'tool' && pick.id === heldId;
+         const worn = pick.kind === 'tool' && pick.id === heldId;
          return `<button type="button" class="game-slot ${active ? 'is-active' : ''} ${worn ? 'is-equipped' : ''}" data-game-action="hotbar-select" data-kind="${pick.kind}" data-id="${escapeHtml(pick.id)}" aria-label="${escapeHtml(pick.label)}" aria-pressed="${active}">
            <span class="game-slot__icon" aria-hidden="true">${pick.emoji}</span>
            <span class="game-slot__label">${escapeHtml(pick.label)}</span>
@@ -893,14 +924,13 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
  const selectHotbar = (kind: string, id: string): void => {
    const pick = hotbarPicks().find(entry => entry.kind === kind && entry.id === id);
    if (!pick) return;
-   hotbarPick = pick;
    if (pick.kind === 'tool') {
-     if (!equippedTool(gameState, (toolById(pick.id)?.slot ?? 'toolkit') as never) || equippedTool(gameState, (toolById(pick.id)?.slot ?? 'toolkit') as never)?.id !== pick.id) {
-       mutate(state => equipTool(state, pick.id as never));
-     }
+     hotbarPick = undefined;
+     if (heldToolOf(gameState)?.id !== pick.id) mutate(state => holdTool(state, pick.id));
      refreshHeldTool();
-     floatChip(hud, `${pick.emoji} ${pick.label} in hand`, 'tool');
+     floatChip(hud, `${pick.label} in hand`, 'tool');
    } else {
+     hotbarPick = pick;
      floatChip(hud, `${pick.emoji} ${pick.label} selected`, 'coins');
    }
    renderHotbar();
@@ -911,7 +941,7 @@ export function startGame3d(state:AppState, update:(fn:(s:AppState)=>AppState)=>
 const resize=()=>{const w=root.clientWidth,h=root.clientHeight;if(w&&h){renderer.setPixelRatio(Math.min(devicePixelRatio||1,profile.pixelRatioCap));renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix()}};const ro=new ResizeObserver(resize);ro.observe(root);resize();
 
  inv.addEventListener('click',e=>{const b=(e.target as Element).closest<HTMLButtonElement>('[data-entry]');if(!b)return;selected=b.dataset.entry;renderInventory();placementGhost.visible=true;root.querySelector('.game-place-controls')?.classList.add('show')});let highlighted:THREE.Group|undefined;const raycaster=new THREE.Raycaster();const ndc=new THREE.Vector2();canvas.addEventListener('dblclick',e=>{ndc.x=e.offsetX/canvas.clientWidth*2-1;ndc.y=-(e.offsetY/canvas.clientHeight)*2+1;raycaster.setFromCamera(ndc,camera);raycaster.far=Infinity;const workHit=raycaster.intersectObjects(workGroups,true)[0];if(workHit){let node:THREE.Object3D|undefined=workHit.object;while(node&&!node.userData.workKey)node=node.parent??undefined;const key=node?.userData.workKey as string|undefined;const wx=(node?.userData.workX as number|undefined)??0;const wz=(node?.userData.workZ as number|undefined)??0;if(key&&Math.hypot(x-wx,z-wz)<4.4){interaction=undefined;workApiRef.interact(key);return}}const hit=raycaster.intersectObjects([...placementGroups.values()],true)[0];let object=hit?.object as THREE.Object3D|undefined;while(object&&!object.userData.placementId)object=object.parent??undefined;const id=object?.userData.placementId as string|undefined,group=id?placementGroups.get(id):undefined;if(!group||Math.hypot(x-group.position.x,z-group.position.z)>2.6)return;if(highlighted)highlighted.traverse(o=>{if(o instanceof THREE.Mesh){const m=o.material;if(!Array.isArray(m)&&m instanceof THREE.MeshStandardMaterial)m.emissive.setHex(0)}});highlighted=group;group.traverse(o=>{if(o instanceof THREE.Mesh){const m=o.material;if(!Array.isArray(m)&&m instanceof THREE.MeshStandardMaterial)m.emissive.setHex(0x254c18)}});interaction=id;const picked=gameState.islands.layouts[gameState.islands.activeId]?.find(q=>q.id===id);const pickedName=picked?catalogueItem(picked.itemId)?.name:'Object';const menuTitle=hud.querySelector<HTMLElement>('.game-menu strong');if(menuTitle)menuTitle.textContent=pickedName??'Object';hud.querySelector('.game-menu')?.classList.add('show')});
- const action=(e:Event)=>{const b=(e.target as Element).closest<HTMLElement>('[data-game-action]');if(!b)return;const a=b.dataset.gameAction;if(a==='exit')exit();if(a==='camera-reset'){camYaw=wrapYaw(yaw);camPitch=.19;camPitchTarget=.19;camDist=6.6}if(a==='quality'){saveQuality(nextQuality(quality));if(restart){restart();return}}
+ const action=(e:Event)=>{const b=(e.target as Element).closest<HTMLElement>('[data-game-action]');if(!b)return;const a=b.dataset.gameAction;if(a==='exit')exit();if(a==='camera-reset'){camYaw=wrapYaw(yaw);camPitch=.19;camPitchTarget=.19;camDist=6.6}if(a==='quality'){saveQuality(nextQuality(quality));if(restart){showIslandLoading(gameState.islands.activeId);restart();return}}
  if(a==='jump'){vertical=pressJump(vertical,performance.now());return}if(a==='hotbar-select'){selectHotbar(b.dataset.kind??'tool',b.dataset.id??'');return}
  if(a==='decorate-toggle'){if(decorations){decorations.hidden=!decorations.hidden;if(!decorations.hidden)renderInventory()}return}
  if(a==='use-tool'){
@@ -941,7 +971,8 @@ addPlacement(newPlacement);placementGhost.visible=false;selected=undefined;rende
  const move=(e:PointerEvent)=>{const rect=joystick.getBoundingClientRect();stickX=Math.max(-1,Math.min(1,(e.clientX-(rect.left+rect.width/2))/(rect.width*.42)));stickY=Math.max(-1,Math.min(1,(e.clientY-(rect.top+rect.height/2))/(rect.height*.42)));knob.style.transform=`translate(${stickX*34}px,${stickY*34}px)`};const jstart=(e:PointerEvent)=>{joystick.setPointerCapture(e.pointerId);active=true;move(e)};const jend=()=>{active=false;stickX=stickY=0;knob.style.transform=''};joystick.addEventListener('pointerdown',jstart);joystick.addEventListener('pointermove',e=>{if(active)move(e)});joystick.addEventListener('pointerup',jend);joystick.addEventListener('pointercancel',jend);
  const tutorial=root.querySelector<HTMLElement>('.game-tutorial');const tutorialTimer=window.setTimeout(()=>tutorial?.classList.add('is-hidden'),6500);let lookX=0,lookY=0,lookStartX=0,lookStartY=0,lookPointerId:number|undefined,lastTap=0;look.addEventListener('pointerdown',e=>{lookPointerId=e.pointerId;lookX=e.clientX;lookY=e.clientY;lookStartX=e.clientX;lookStartY=e.clientY;look.setPointerCapture(e.pointerId)});look.addEventListener('pointerup',e=>{if(lookPointerId===e.pointerId)lookPointerId=undefined;if(Math.hypot(e.clientX-lookStartX,e.clientY-lookStartY)<14){const now=performance.now();if(now-lastTap<360){const rect=canvas.getBoundingClientRect();const ev=new MouseEvent('dblclick',{clientX:e.clientX,clientY:e.clientY});Object.defineProperty(ev,'offsetX',{value:e.clientX-rect.left});Object.defineProperty(ev,'offsetY',{value:e.clientY-rect.top});canvas.dispatchEvent(ev)}lastTap=now}});look.addEventListener('pointermove',e=>{if(lookPointerId!==e.pointerId)return;if(e.buttons){const next=applyLook({yaw:camYaw,pitch:camPitchTarget},e.clientX-lookX,e.clientY-lookY);camYaw=next.yaw;camPitchTarget=next.pitch;lookX=e.clientX;lookY=e.clientY}});look.addEventListener('wheel',e=>{camDist=clampDistance(camDist+e.deltaY*.01)});
  let promptStamp=0;
- const loop=(now:number)=>{frame=requestAnimationFrame(loop);if(document.hidden||now-last<30)return;const dt=Math.min(.04,(now-last)/1000||0);last=now;camPitch+=(camPitchTarget-camPitch)*smoothingFor(dt);tickWind(now/1000);const wantMove=Math.abs(stickX)+Math.abs(stickY)>.08&&!interaction;
+ let islandReady=false;
+ const loop=(now:number)=>{if(!islandReady){islandReady=true;window.setTimeout(hideIslandLoading,120)}frame=requestAnimationFrame(loop);if(document.hidden||now-last<30)return;const dt=Math.min(.04,(now-last)/1000||0);last=now;camPitch+=(camPitchTarget-camPitch)*smoothingFor(dt);tickWind(now/1000);const wantMove=Math.abs(stickX)+Math.abs(stickY)>.08&&!interaction;
  const motionInput=movementVector(wantMove?stickX:0,wantMove?stickY:0,camYaw);
  const moving=motionInput.moving&&!interaction;const magnitude=motionInput.magnitude;let speed=0,turnRate=0;
  if(moving){speed=motionInput.speed;const vx=motionInput.x,vz=motionInput.z;const nx=x+vx*dt*speed,nz=z+vz*dt*speed;
@@ -1011,12 +1042,30 @@ if(now-promptStamp>180){promptStamp=now;workApiRef.player(x,z)}
      wing.rotation.z=side*Math.sin(now/1000*16+butterfly.phase)*0.85;
    }
  }
- ocean.update(now/1000);caustics.update(now/1000);sky.update(now/1000);const target=new THREE.Vector3(x,playerY+1.5,z);const horiz=camDist*Math.cos(camPitch);const cp=new THREE.Vector3(x-Math.sin(camYaw)*horiz,playerY+1.5+camDist*Math.sin(camPitch),z-Math.cos(camYaw)*horiz);const edge=Math.hypot(cp.x,cp.z);if(edge>60){cp.x*=60/edge;cp.z*=60/edge}const camGround=groundAt(gameState,cp.x,cp.z).y;cp.y=Math.max(cp.y,camGround+.6);const camDirection=cp.clone().sub(target).normalize();raycaster.set(target,camDirection);raycaster.far=camDist;const cameraHit=raycaster.intersectObjects([...placementGroups.values(),...cameraBlockers],true)[0];if(cameraHit){cp.copy(cameraHit.point).addScaledVector(camDirection,-.5);cp.y=Math.max(cp.y,camGround+.55)}camera.position.lerp(cp,1-Math.pow(.001,dt));camera.lookAt(target);renderer.render(scene,camera);
+ ocean.update(now/1000);caustics.update(now/1000);sky.update(now/1000);const target=new THREE.Vector3(x,playerY+1.5,z);const horiz=camDist*Math.cos(camPitch);const cp=new THREE.Vector3(x-Math.sin(camYaw)*horiz,playerY+1.5+camDist*Math.sin(camPitch),z-Math.cos(camYaw)*horiz);const edge=Math.hypot(cp.x,cp.z);if(edge>60){cp.x*=60/edge;cp.z*=60/edge}const camGround=groundAt(gameState,cp.x,cp.z).y;cp.y=Math.max(cp.y,camGround+.6);
+     // Batch 22 §8: a real spring arm. When something sits between the player and the camera the arm
+     // shortens AND lifts, so the view goes over a trunk instead of jamming into the character's back;
+     // if it still ends up closer than 1.5 m the body is hidden for that frame rather than filling the
+     // screen with a shoulder.
+     const camDirection=cp.clone().sub(target).normalize();raycaster.set(target,camDirection);raycaster.far=camDist;
+     const cameraHit=raycaster.intersectObjects([...placementGroups.values(),...cameraBlockers],true)[0];
+     if(cameraHit){
+       const hitDistance=Math.max(0.9,cameraHit.distance-0.45);
+       cp.copy(target).addScaledVector(camDirection,hitDistance);
+       cp.y+=Math.max(0,2.4-hitDistance)*0.85;
+       cp.y=Math.max(cp.y,camGround+.55);
+     }
+     const finalDistance=cp.distanceTo(target);
+     rig.body.visible=finalDistance>1.5;
+     camera.position.lerp(cp,1-Math.pow(.001,dt));camera.lookAt(target);renderer.render(scene,camera);
   // Batch 13 section 10: if the device cannot hold the frame budget, lower the render resolution instead of stuttering.
   if(dt>1/38){slowFrames+=1;fastFrames=0}else if(dt<1/55){fastFrames+=1;slowFrames=Math.max(0,slowFrames-1)}
   if(slowFrames>90&&pixelScale>.7){pixelScale=Math.max(.7,pixelScale-.1);slowFrames=0;renderer.setPixelRatio(Math.min(devicePixelRatio||1,profile.pixelRatioCap)*pixelScale)}
   else if(fastFrames>240&&pixelScale<1){pixelScale=Math.min(1,pixelScale+.05);fastFrames=0;renderer.setPixelRatio(Math.min(devicePixelRatio||1,profile.pixelRatioCap)*pixelScale)}if(Math.floor(now/500)!==Math.floor((now-dt*1000)/500)){try{localStorage.setItem(savedKey(state.islands.activeId),JSON.stringify({x,z,yaw,camYaw,camPitch}))}catch{}}};frame=requestAnimationFrame(loop);
  const visibility=()=>{if(document.hidden)cancelAnimationFrame(frame);else frame=requestAnimationFrame(loop)};document.addEventListener('visibilitychange',visibility);const exitTap=hud.querySelector('[data-game-action="exit"]');void exitTap;
- cleanup=()=>{for(const token of [...claimCallbacks.keys()])payClaim(token);workQueue.clear();clearTimeout(tutorialTimer);workApiRef.destroy();unbindJump();for(const npc of npcs)npc.dispose();disposeProp(heldTool);disposeFoliage();disposePetMaterials();disposeDecorMaterials();sky.dispose();ocean.dispose();caustics.dispose();cancelAnimationFrame(frame);ro.disconnect();document.removeEventListener('visibilitychange',visibility);rig.dispose();environment?.dispose();environment=undefined;daylight.dispose();renderer.dispose();scene.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.Points){o.geometry.dispose();const m=o.material;if(Array.isArray(m))m.forEach(x=>x.dispose());else m.dispose()}});disposeTextures();try{localStorage.setItem(savedKey(state.islands.activeId),JSON.stringify({x,z,yaw,camYaw,camPitch}))}catch{};hud.removeEventListener('click',action);inv.replaceChildren();};
+ cleanup=()=>{for(const token of [...claimCallbacks.keys()])payClaim(token);workQueue.clear();clearTimeout(tutorialTimer);workApiRef.destroy();unbindJump();for(const npc of npcs)npc.dispose();disposeProp(heldTool);disposeFoliage();disposePetMaterials();disposeDecorMaterials();sky.dispose();ocean.dispose();caustics.dispose();cancelAnimationFrame(frame);ro.disconnect();document.removeEventListener('visibilitychange',visibility);rig.dispose();environment?.dispose();environment=undefined;daylight.dispose();renderer.dispose();scene.traverse(o=>{if(o instanceof THREE.Mesh||o instanceof THREE.Points){o.geometry.dispose();const m=o.material;if(Array.isArray(m))m.forEach(x=>x.dispose());else m.dispose()}});disposeTextures();try{localStorage.setItem(savedKey(state.islands.activeId),JSON.stringify({x,z,yaw,camYaw,camPitch}))}catch{};hud.removeEventListener('click',action);inv.replaceChildren();
+   // A restart keeps the card and the full-bleed body class; leaving the game clears both.
+   if(!islandLoadingPending){document.body.classList.remove('is-game-mode');document.querySelector<HTMLElement>('.game-loading')?.remove()}
+ };
  return { scene, renderer, player, stop: stopGame3d };
 }

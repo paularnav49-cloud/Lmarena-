@@ -113,15 +113,18 @@ export function metricsFor(profile: CharacterProfile): SkeletonMetrics {
   const lowerArm = profile.armLength * 0.4;
   const hand = profile.armLength - upperArm - lowerArm;
   const shoulderHeight = hipHeight + profile.height * 0.3;
-  const neckHeight = shoulderHeight + profile.height * 0.0333;
-  const headBase = neckHeight + profile.height * 0.0333;
-  const headHeight = profile.height * 0.1333 * profile.headScale;
+  // Batch 22 §2: the head was 0.24 m on a 1.80 m body (7.5 heads tall) — a miniature adult. The neck
+  // now takes 1.2 % of the body per segment instead of 3.3 %, which hands 0.31 m to the head (5.8 heads
+  // tall) while the crown stays exactly at the profile height.
+  const neckHeight = shoulderHeight + profile.height * 0.012;
+  const headBase = neckHeight + profile.height * 0.012;
+  const headHeight = Math.max(profile.height * 0.12, profile.height - headBase) * profile.headScale;
   return {
     hipHeight,
     shoulderHeight,
     neckHeight,
     headBase,
-    headCentre: headBase + headHeight * 0.5,
+    headCentre: profile.height - headHeight * 0.5,
     headHeight,
     thigh,
     shin,
@@ -132,7 +135,8 @@ export function metricsFor(profile: CharacterProfile): SkeletonMetrics {
     clavicle: profile.shoulderWidth * 0.18,
     // The shoulder joint sits inboard by the upper arm radius, so shoulder tip to shoulder tip plus the
     // two arms measures exactly the authored shoulder width.
-    shoulderX: profile.shoulderWidth / 2 - 0.068 * profile.build,
+    // Thicker arms, so the joint moves inboard by the new upper-arm radius; the arm span stays 0.55 m.
+    shoulderX: profile.shoulderWidth / 2 - 0.078 * profile.build,
     hipX: profile.legLength * 0.117
   };
 }
@@ -362,11 +366,15 @@ function paintBody(profile: CharacterProfile, quality: Quality): { geometry: THR
   builder.setPart('torso');
   builder.tube(v(0, torsoBottom + 0.148, 0), v(0, torsoTop - 0.20, 0), 0.152 * girth, 0.168 * girth, radial, ringCount + 2, shirt, 1.24, depthScale * 1.02);
   builder.tube(v(0, torsoTop - 0.20, 0), v(0, torsoTop - 0.03, 0), 0.168 * girth, 0.158 * girth, radial, 2, shirt, 1.26, depthScale * 1.04);
-  builder.sphere(v(0, torsoTop - 0.035, 0), 0.158 * girth, shirt, radial, Math.max(8, ringCount + 1), 1.30, 0.62, depthScale * 1.04);
+  builder.sphere(v(0, torsoTop - 0.035, 0), 0.168 * girth, shirt, radial, Math.max(8, ringCount + 1), 1.34, 0.62, depthScale * 1.04);
+  // Batch 22 §2: a soft yoke across both shoulders and up to the collar. This is what removes the
+  // "cylinder shoulders with separate arms" read — the arm caps now emerge from one rounded mass.
+  builder.tube(v(-m.shoulderX * 0.92, torsoTop - 0.02, 0), v(m.shoulderX * 0.92, torsoTop - 0.02, 0), 0.086 * girth, 0.086 * girth, radial, 2, shirt, 1.0, depthScale * 0.96);
+  builder.sphere(v(0, torsoTop + 0.005, 0), 0.104 * girth, shirt, radial, Math.max(8, ringCount), 1.18, 0.78, depthScale);
   // Hem seam: a darker band where the shirt ends over the trousers.
   builder.tube(v(0, torsoBottom + 0.140, 0), v(0, torsoBottom + 0.176, 0), 0.156 * girth, 0.156 * girth, radial, 1, shirtShadow, 1.24, depthScale * 1.02);
   // Collar: a short flared band at the throat.
-  builder.tube(v(0, torsoTop + 0.006, 0), v(0, torsoTop + 0.062, 0), 0.086 * girth, 0.072 * girth, radial, 1, shirtShadow, 1.22, 1.12);
+  builder.tube(v(0, torsoTop - 0.01, 0), v(0, torsoTop + 0.052, 0), 0.106 * girth, 0.086 * girth, radial, 2, shirtShadow, 1.24, 1.14);
   // Chest pocket with a flap, so the chest is not a blank surface.
   builder.box(v(0.082, torsoTop - 0.30, 0.128 * depthScale), v(0.086, 0.10, 0.014), shirtShadow);
   builder.box(v(0.082, torsoTop - 0.247, 0.132 * depthScale), v(0.092, 0.026, 0.016), new THREE.Color(c.shirt).multiplyScalar(0.72));
@@ -376,49 +384,51 @@ function paintBody(profile: CharacterProfile, quality: Quality): { geometry: THR
     builder.setPart(side > 0 ? 'armL' : 'armR');
     const sx = side * m.shoulderX;
     const shoulderY = torsoTop - 0.015;
-    builder.sphere(v(sx, shoulderY, 0), 0.069 * girth, shirt, radial, Math.max(8, ringCount), 1.0, 1.0, depthScale);
-    builder.tube(v(sx, shoulderY - 0.005, 0), v(sx, shoulderY - m.upperArm * 0.90, 0), 0.069 * girth, 0.058 * girth, radial, ringCount, shirt);
+    builder.sphere(v(sx, shoulderY, 0), 0.078 * girth, shirt, radial, Math.max(8, ringCount), 1.0, 1.0, depthScale);
+    builder.tube(v(sx, shoulderY - 0.005, 0), v(sx, shoulderY - m.upperArm * 0.90, 0), 0.076 * girth, 0.066 * girth, radial, ringCount, shirt);
     // Cuff where the sleeve ends.
-    builder.tube(v(sx, shoulderY - m.upperArm * 0.90, 0), v(sx, shoulderY - m.upperArm * 0.98, 0), 0.060 * girth, 0.058 * girth, radial, 1, shirtShadow);
+    builder.tube(v(sx, shoulderY - m.upperArm * 0.90, 0), v(sx, shoulderY - m.upperArm * 0.98, 0), 0.067 * girth, 0.065 * girth, radial, 1, shirtShadow);
     const elbowY = shoulderY - m.upperArm;
     const wristY = elbowY - m.lowerArm;
-    builder.tube(v(sx, shoulderY - m.upperArm * 0.96, 0), v(sx, wristY + 0.02, 0), 0.055 * girth, 0.046 * girth, radial, ringCount, skin);
+    builder.tube(v(sx, shoulderY - m.upperArm * 0.96, 0), v(sx, wristY + 0.02, 0), 0.062 * girth, 0.052 * girth, radial, ringCount, skin);
     // Elbow crease, so the arm reads as jointed even when straight.
-    builder.sphere(v(sx, elbowY, 0), 0.052 * girth, skinShadow, radial, Math.max(6, ringCount), 1.0, 0.9, 1.0);
+    builder.sphere(v(sx, elbowY, 0), 0.058 * girth, skinShadow, radial, Math.max(6, ringCount), 1.0, 0.9, 1.0);
     // Wrist and palm.
-    builder.sphere(v(sx, wristY, 0), 0.045 * girth, skin, radial, Math.max(6, ringCount));
-    builder.box(v(sx, wristY - 0.052, 0.004), v(0.086 * girth, 0.078, 0.062), skin);
+    builder.sphere(v(sx, wristY, 0), 0.052 * girth, skin, radial, Math.max(6, ringCount));
+    // Batch 22 §2: a big mitten palm, so the hands read as hands from three metres instead of as beads.
+    builder.box(v(sx, wristY - 0.056, 0.004), v(0.108 * girth, 0.094, 0.076), skin);
+    builder.sphere(v(sx, wristY - 0.056, 0.004), 0.054 * girth, skin, radial, Math.max(6, ringCount), 1.04, 0.96, 1.0);
     // Four fingers.
     for (let finger = 0; finger < 4; finger += 1) {
-      const fx = sx + (finger - 1.5) * 0.0205 * girth;
-      builder.box(v(fx, wristY - 0.104, 0.010), v(0.0175, 0.046, 0.046), skinShadow);
+      const fx = sx + (finger - 1.5) * 0.0245 * girth;
+      builder.box(v(fx, wristY - 0.112, 0.012), v(0.0205, 0.042, 0.056), skinShadow);
     }
     // Thumb, angled off the palm.
-    builder.box(v(sx - side * 0.048 * girth, wristY - 0.058, 0.030), v(0.022, 0.048, 0.030), skin);
+    builder.box(v(sx - side * 0.058 * girth, wristY - 0.062, 0.034), v(0.026, 0.054, 0.036), skin);
   }
 
   // Legs: thick thigh, knee, calf, trouser cuff and a chunky boot with a sole.
   for (const side of [1, -1] as const) {
     builder.setPart(side > 0 ? 'legL' : 'legR');
     const hx = side * hipX;
-    builder.tube(v(hx, torsoBottom + 0.03, 0), v(hx, torsoBottom - m.thigh, 0), 0.108 * girth, 0.088 * girth, radial, ringCount, trousers);
-    builder.sphere(v(hx, torsoBottom - m.thigh, 0), 0.090 * girth, trouserShadow, radial, Math.max(6, ringCount), 1.0, 0.92, 1.0);
-    builder.tube(v(hx, torsoBottom - m.thigh, 0), v(hx, m.ankle + 0.055, 0), 0.086 * girth, 0.062 * girth, radial, ringCount, trousers);
-    builder.tube(v(hx, m.ankle + 0.055, 0), v(hx, m.ankle + 0.085, 0), 0.066 * girth, 0.064 * girth, radial, 1, trouserShadow);
-    builder.sphere(v(hx, m.ankle + 0.05, 0), 0.052 * girth, boots, radial, Math.max(6, ringCount));
+    builder.tube(v(hx, torsoBottom + 0.03, 0), v(hx, torsoBottom - m.thigh, 0), 0.126 * girth, 0.102 * girth, radial, ringCount, trousers);
+    builder.sphere(v(hx, torsoBottom - m.thigh, 0), 0.104 * girth, trouserShadow, radial, Math.max(6, ringCount), 1.0, 0.92, 1.0);
+    builder.tube(v(hx, torsoBottom - m.thigh, 0), v(hx, m.ankle + 0.055, 0), 0.098 * girth, 0.074 * girth, radial, ringCount, trousers);
+    builder.tube(v(hx, m.ankle + 0.055, 0), v(hx, m.ankle + 0.085, 0), 0.078 * girth, 0.076 * girth, radial, 1, trouserShadow);
+    builder.sphere(v(hx, m.ankle + 0.05, 0), 0.060 * girth, boots, radial, Math.max(6, ringCount));
     // Boot: sole at y = 0 exactly, upper above it, toe cap in front.
-    builder.box(v(hx, 0.075, 0.030), v(0.146, 0.126, 0.255), boots);
-    builder.box(v(hx, 0.026, 0.040), v(0.154, 0.052, 0.290), bootShadow);
-    builder.box(v(hx, 0.098, 0.140), v(0.132, 0.056, 0.070), boots);
+    builder.box(v(hx, 0.082, 0.022), v(0.166, 0.146, 0.268), boots);
+    builder.box(v(hx, 0.028, 0.030), v(0.176, 0.056, 0.300), bootShadow);
+    builder.box(v(hx, 0.112, 0.142), v(0.152, 0.064, 0.080), boots);
   }
 
   // Neck: short and thick, so the head sits on the body instead of floating.
   builder.setPart('neck');
-  builder.tube(v(0, torsoTop + 0.02, 0), v(0, m.headBase + 0.035, 0), 0.080 * girth, 0.068 * girth, radial, 2, skin);
+  builder.tube(v(0, torsoTop + 0.01, 0), v(0, m.headBase + 0.03, 0), 0.092 * girth, 0.082 * girth, radial, 2, skin);
 
   // Head: wide skull, cheeks, jaw, nose, mouth, eyes with brows, ears.
   builder.setPart('head');
-  builder.sphere(v(0, m.headCentre, 0), headR, skin, radial + 6, Math.max(10, ringCount * 2), 1.16, 1.0, 1.04);
+  builder.sphere(v(0, m.headCentre, 0), headR, skin, radial + 6, Math.max(10, ringCount * 2), 1.20, 1.0, 1.04);
   // Cheeks and jaw: the wide, soft lower face that makes the head read as chunky.
   builder.sphere(v(0, m.headCentre - headR * 0.20, headR * 0.34), headR * 0.80, skin, radial, Math.max(8, ringCount + 1), 1.06, 0.78, 0.92);
   builder.sphere(v(0, m.headCentre - headR * 0.52, headR * 0.10), headR * 0.62, skinShadow, radial, Math.max(6, ringCount), 1.02, 0.68, 0.94);

@@ -220,7 +220,8 @@ test('the equipped tool can be used with one button', () => {
   assert.match(gamework, /export function toolSlotForTarget/, 'targets map to a tool slot');
   assert.match(gamework, /useEquippedTool\(\): \{ ok: boolean; message: string \}/, 'the API exposes a use action');
   assert.match(gamework, /data-action="tool-use"|'tool-use'/, 'the panels dispatch a use action');
-  assert.match(gamework, /Equip the \$\{toolById\(owned\.id\)\?\.name/, 'an un-equipped tool is explained, not silently ignored');
+  // Batch 22 §1: the wording now teaches the Hold gesture instead of the old Equip button.
+  assert.match(gamework, /Hold the \$\{toolById\(owned\.id\)\?\.name/, 'a tool that is not in hand is explained, not silently ignored');
   const game = source('src/features/game3d.ts');
   assert.match(game, /a==='use-tool'/, 'the HUD button is wired');
   const island = source('src/features/island.ts');

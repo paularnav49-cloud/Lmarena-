@@ -2,11 +2,10 @@ import type { AppState } from '../types';
 import { escapeHtml } from '../components/ui';
 import { cropState, farmPlots, formatDuration, nodeState, positionedNodes, work, ENERGY_CAP, type NodeDefinition } from '../data/world';
 import { activityStatus, beginActivity, cancelActivity, claimActivity, startExpeditionFor, abandonExpeditionFor, travelFor, type WorkOptions } from '../data/work';
-import { purchaseTool, equipTool, unequipTool, equippedTool, toolById } from '../data/tools';
+import { purchaseTool, unequipTool, equippedTool, heldTool, holdTool, toolById } from '../data/tools';
 import { shopPurchaseError, buyFromShop, sellToGuide, buySeeds, SEED_PRICES, type SeedCrop } from '../data/trade';
 import { islandPlan, interactablesFor, guideSummary } from '../data/islandplan';
 import { nodeWorldPosition } from '../data/nodelayout';
-import { toggleEquipped } from '../data/inventoryview';
 import { activityById } from '../data/activities';
 import type { CropId, SkillSlot } from '../types';
 import { islandWorkPanel } from './work';
@@ -392,8 +391,8 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
       event.preventDefault();
       event.stopPropagation();
       const id = element.dataset.id ?? '';
-      options.apply(state => toggleEquipped(state, id as never));
-      toast('Tool equipped. It is now in your hand. Press Use to work with it.');
+      options.apply(state => holdTool(state, id as never));
+      toast('In your hand now. Press Use next to a plot, tree or station.');
       refresh();
       return;
     }
@@ -437,7 +436,7 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
         return;
       }
       case 'tool-use': { const result = useEquippedTool(); toast(result.message); refresh(); return; }
-      case 'tool-equip': if (dataset.id) { options.apply(current => equipTool(current, dataset.id as never)); toast('Tool equipped. Press Use to work with it.'); refresh(); } return;
+      case 'tool-equip': if (dataset.id) { options.apply(current => holdTool(current, dataset.id as never)); toast('In your hand now. Press Use next to a plot, tree or station.'); refresh(); } return;
       default: {
         const mapped = legacy(action.replace(/^work-/, ''), dataset);
         if (!mapped) { toast('That action is not available here.'); return; }
@@ -467,17 +466,22 @@ export function wireGameWork(root: HTMLElement, options: GameWorkOptions): GameW
     }
     const slot = toolSlotForTarget(target, state);
     if (!slot) return { ok: false, message: 'That is not something a tool can do.' };
-    const tool = equippedTool(state, slot);
+    // Batch 22 §1: the hand and the action follow the HELD tool. If the held tool cannot do this job
+    // but the right tool for the slot is equipped, the game takes that tool in hand (visibly) and
+    // says so, instead of silently swinging whatever happened to be first in a priority list.
+    const held = heldTool(state);
+    const tool = held && held.slot === slot ? held : equippedTool(state, slot);
     if (!tool) {
       const owned = Object.values(state.tools?.owned ?? {}).find(record => record && toolById(record.id)?.slot === slot);
       return {
         ok: false,
-        message: owned ? `Equip the ${toolById(owned.id)?.name ?? 'tool'} first.` : `You need a ${USE_LABEL[slot] ?? slot} for this.`
+        message: owned ? `Hold the ${toolById(owned.id)?.name ?? 'tool'} first — tap it in your hotbar.` : `You need a ${USE_LABEL[slot] ?? slot} for this.`
       };
     }
+    if (!held || held.id !== tool.id) options.apply(current => holdTool(current, tool.id));
     const key = target.kind === 'plot' ? `plot:${target.id}` : target.id;
     interact(key);
-    return { ok: true, message: `${tool.icon} ${tool.name} · ${target.label}` };
+    return { ok: true, message: `${tool.name} · ${target.label}` };
   };
 
   return {

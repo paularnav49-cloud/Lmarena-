@@ -341,3 +341,42 @@ html:has(body.island-viewer-open){background:#102340}body.island-viewer-open{ove
   .game-decorations{width:min(94vw,660px);bottom:calc(max(16px,env(safe-area-inset-bottom)) + 88px)}
   .game-hotbar{max-width:calc(100vw - 152px);bottom:max(14px,env(safe-area-inset-bottom))}
 }
+
+/* Batch 22 §1: one Held tool, everything else Carried. */
+.badge--held{background:#9ef0a8;color:#0b2415}
+.bag-row.is-held{border-color:#9ef0a8;box-shadow:0 0 0 1px #9ef0a855 inset}
+
+/* Batch 22 §4: the HUD readouts are backed plates, and zero-count chips are gone. */
+.game-title{background:#0d1d31c2;border:1px solid #ffffff24;border-radius:14px;padding:7px 12px;font-size:14px;line-height:1.25;text-shadow:none;backdrop-filter:blur(8px)}
+.game-title__name{font-size:15px;font-weight:800}
+.game-title small{display:block;font-size:10px;opacity:.78;font-weight:700;letter-spacing:.02em}
+.game-resources{font-size:13px;font-weight:700;padding:6px 10px;gap:8px;background:#0d1d31c9;border:1px solid #ffffff24}
+.game-resource b{font-size:14px}
+.game-tutorial{top:calc(max(12px,env(safe-area-inset-top)) + 96px);max-width:min(62vw,520px);font-size:12px;line-height:1.35}
+/* Batch 22 §5: the proximity prompt sits at the top-left, under the quality chip, so it never covers
+   the character, the hotbar or the resource counts. */
+.game-prompt{left:max(12px,env(safe-area-inset-left));top:calc(max(12px,env(safe-area-inset-top)) + 44px);bottom:auto;transform:none;max-width:min(38vw,320px);padding:7px 9px 7px 12px;border-radius:14px}
+
+/* Batch 22 §7: island travel card. Covers the gap while the new island builds, so the player never
+   sees a sideways layout or an empty navy screen between islands. */
+.game-loading{position:fixed;inset:0;z-index:400;display:grid;place-items:center;background:radial-gradient(circle at 50% 35%,#17395c,#0a1a2b 70%);color:#f2f7f4;pointer-events:auto}
+.game-loading[hidden]{display:none}
+.game-loading__card{display:grid;justify-items:center;gap:6px;padding:22px 30px;border-radius:20px;background:#0c1e33d9;border:1px solid #ffffff2e;box-shadow:0 18px 50px #0008;text-align:center;min-width:min(58vw,360px)}
+.game-loading__eyebrow{font-size:10px;letter-spacing:.22em;text-transform:uppercase;opacity:.7;font-weight:800}
+.game-loading__name{font-size:22px;font-weight:800}
+.game-loading__hint{font-size:11px;opacity:.75}
+.game-loading__dots{display:flex;gap:6px;margin-top:8px}
+.game-loading__dots i{width:8px;height:8px;border-radius:50%;background:#9ef0a8;animation:game-loading-pulse 1s infinite ease-in-out}
+.game-loading__dots i:nth-child(2){animation-delay:.15s}
+.game-loading__dots i:nth-child(3){animation-delay:.3s}
+@keyframes game-loading-pulse{0%,100%{opacity:.25;transform:scale(.85)}50%{opacity:1;transform:scale(1)}}
+
+/* Batch 22 §8: full-bleed game viewport. The body's page padding used to leave a cream strip down
+   the left edge of the live game. */
+body.is-game-mode{padding:0!important;margin:0;overflow:hidden;background:#0a1a2b;overscroll-behavior:none}
+body.is-game-mode .game3d{inset:auto;left:0;top:0;width:100vw;height:100vh;width:100dvw;height:100dvh;margin:0;border-radius:0}
+
+/* Batch 22 §6: bigger hotbar art, lower bar so the character's feet stay visible. */
+.game-slot__icon{font-size:24px}
+.game-slot__icon .tool-glyph{width:26px;height:26px}
+.game-hotbar{bottom:max(10px,env(safe-area-inset-bottom));padding:7px 8px}

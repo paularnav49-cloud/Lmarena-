@@ -283,7 +283,9 @@ test('the ocean is one shader mesh with waves, depth colour, foam, fresnel and s
 
 test('the ocean covers the whole world and stays inside the camera far plane', () => {
   const oceanSource = source('src/features/ocean.ts');
-  assert.match(oceanSource, /PlaneGeometry\(620, 620/, 'the sea extends far past every island');
+  // Batch 22 §3: a radial sea that reaches the sky dome (the old 620 m square stopped at 310 m and
+  // left the dome's pale underside where the horizon should be).
+  assert.match(oceanSource, /ringOceanGeometry\(segments, 596,/, 'the sea reaches the dome');
   const game = source('src/features/game3d.ts');
   const sky = source('src/features/sky.ts');
   const dome = Number(/const DOME_RADIUS = (\d+)/.exec(sky)?.[1] ?? 0);
