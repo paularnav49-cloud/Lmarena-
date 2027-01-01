@@ -281,5 +281,6 @@ props, instanced grass and the vitality layers.
    `workflow_dispatch` with `zip_path` defaulting to `HabitIsland-Batch20.zip`) overlays the ZIP flat onto
    the branch, verifies `package.json`, `src/features/artDirection.ts`, `src/features/optimize.ts`,
    `src/features/feedback.ts`, `tests/batch20.test.ts` and the APK workflow, then commits.
-3. Workflow **"Build HabitIsland APK"** (inside the ZIP as `.github/workflows/build-apk.yml`) produces the
-   debug APK artifact from that extracted tree; the run URL is reported separately once it finishes.
+3. Workflow **"Build HabitIsland APK"** (inside the ZIP as `.github/workflows/build-apk.yml`) produced the
+   debug APK: run [53095705962](https://github.com/paularnav49-cloud/Lmarena-/actions/runs/53095705962),
+   **success**, artifact `HabitIsland-signed-debug-APK`, 4,248,683 bytes.
